@@ -282,7 +282,6 @@ table{border-collapse:collapse;text-indent:0}
 .select-none{user-select:none;-webkit-user-select:none}
 .scrollbar-none{scrollbar-width:none;-ms-overflow-style:none}
 .gap-2\.5{gap:0.625rem}
-.min-h-\[220px\]{min-height:220px}
 .border-blue-300\/80{border-color:rgba(147,197,253,0.8)}
 .w-7{width:1.75rem}
 .h-7{height:1.75rem}
@@ -290,7 +289,6 @@ table{border-collapse:collapse;text-indent:0}
 .text-indigo-600{color:#4f46e5}
 .text-indigo-900{color:#312e81}
 .min-h-\[38px\]{min-height:38px}
-.min-h-\[160px\]{min-height:160px}
 .gap-0\.5{gap:0.125rem}
 .bg-slate-50\/60{background-color:rgba(248,250,252,0.6)}
 .space-y-2 > :not([hidden]) ~ :not([hidden]){margin-top:0.5rem}
@@ -436,7 +434,6 @@ table{border-collapse:collapse;text-indent:0}
 .pointer-events-auto{pointer-events:auto}
 .shadow-lg{box-shadow:0 10px 15px -3px rgba(0,0,0,0.1),0 4px 6px -4px rgba(0,0,0,0.06)}
 .duration-300{transition-duration:300ms}
-.min-h-\[105px\]{min-height:105px}
 .ring-blue-300\/40{--tw-ring-color:rgba(147,197,253,0.4)}
 .text-white\/90{color:rgba(255,255,255,0.9)}
 .bg-amber-400\/95{background-color:rgba(251,191,36,0.95)}
@@ -925,14 +922,12 @@ min-height: 44px;
 }
 .pos-table-grid {
 display: grid;
-grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
-gap: 0.35rem;
-}
-@media (min-width: 1024px) {
-.pos-table-grid {
-grid-template-columns: repeat(7, minmax(0, 1fr));
-gap: 0.25rem;
-}
+grid-template-columns: repeat(auto-fill, minmax(4.6rem, 1fr));
+grid-auto-rows: max-content;
+gap: 0.3rem;
+max-height: 7.5rem;
+overflow-y: auto;
+padding-right: 2px;
 }
 @media (max-width: 1023px) {
 #modalPos[data-mobile-pane="catalog"] #posCartPane {
@@ -1073,6 +1068,56 @@ body.lite-mode .card-overdue-alert { border: 2.5px solid #E11D48 !important; }
 body.lite-mode .card-rush-priority { border: 2px solid #F59E0B !important; }
 html.vision-scale-large { font-size: 112.5%; }
 html.vision-scale-xlarge { font-size: 125%; }
+#posMenuGrid {
+grid-auto-rows: max-content;
+align-content: start;
+}
+.pos-menu-card {
+min-height: 6.25rem;
+height: auto;
+}
+@media (max-height: 820px) {
+#modalPos .modal-header-subtitle {
+display: none !important;
+}
+}
+html.vision-scale-large #modalPos .modal-header-subtitle,
+html.vision-scale-xlarge #modalPos .modal-header-subtitle {
+display: none !important;
+}
+html.vision-scale-large #modalPos.v6-modal-backdrop,
+html.vision-scale-xlarge #modalPos.v6-modal-backdrop {
+padding: 0.35rem !important;
+}
+html.vision-scale-large #modalPos > .v6-modal-card,
+html.vision-scale-xlarge #modalPos > .v6-modal-card {
+max-width: 99vw !important;
+height: 96vh !important;
+height: 96dvh !important;
+max-height: 96vh !important;
+max-height: 96dvh !important;
+border-radius: 1.15rem !important;
+}
+html.vision-scale-large #posCatalogPane,
+html.vision-scale-xlarge #posCatalogPane,
+html.vision-scale-large #posCartPane,
+html.vision-scale-xlarge #posCartPane {
+padding: 0.7rem 0.85rem !important;
+}
+@media (min-width: 640px) and (max-width: 1365px) {
+html.vision-scale-large #posMenuGrid,
+html.vision-scale-xlarge #posMenuGrid {
+grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+}
+}
+html.vision-scale-xlarge #posPaymentOptions .pos-pay-btn > div:last-child {
+display: none !important;
+}
+html.vision-scale-xlarge #posPaymentOptions .pos-pay-btn {
+min-height: 2.15rem !important;
+padding-top: 0.25rem !important;
+padding-bottom: 0.25rem !important;
+}
 body.vision-high-contrast .text-slate-400,
 body.vision-high-contrast .text-slate-500 {
 color: #334155 !important;

@@ -5372,7 +5372,7 @@ posState.nextRoundNumber = 1;
 const badge = document.getElementById('posRepeatBadge');
 if (badge) badge.classList.add('hidden');
 const title = document.getElementById('posModalTitle');
-if (title) title.textContent = 'Input Pesanan Kasir Manual (POS Cepat)';
+if (title) title.textContent = 'POS Kasir Cepat';
 updatePosPaymentButtonsUI();
 return;
 }
@@ -5396,7 +5396,7 @@ title.textContent = `Tambah Pesanan (${posState.selectedLocation})`;
 posState.isRepeatOrder = false;
 posState.nextRoundNumber = 1;
 badge.classList.add('hidden');
-title.textContent = 'Input Pesanan Kasir Manual (POS Cepat)';
+title.textContent = 'POS Kasir Cepat';
 }
 updatePosOccupiedBanner();
 updatePosPaymentButtonsUI();
@@ -5632,6 +5632,7 @@ calculatePosChange();
 updatePosMenuCardHighlights();
 }
 function updatePosMenuCardHighlights() {
+if (posState.stockManagerMode) return;
 const buttons = document.querySelectorAll('#posMenuGrid button[data-menu-id]');
 if (!buttons.length) return;
 buttons.forEach(btn => {
@@ -5639,10 +5640,10 @@ const id = btn.getAttribute('data-menu-id');
 const inCartQty = (posState.cart || []).filter(c => String(c.id) === String(id)).reduce((sum, c) => sum + (c.qty || 1), 0);
 const badgeSlot = btn.querySelector('.pos-cart-badge-slot');
 if (inCartQty > 0) {
-btn.className = 'p-3 text-left flex flex-col justify-between rounded-xl bg-white min-h-[105px] transition-all active:scale-98 group relative border-2 border-blue-600 ring-2 ring-blue-300/40 shadow-sm';
+btn.className = 'pos-menu-card p-3 text-left flex flex-col justify-between rounded-xl bg-white transition-all active:scale-98 group relative border-2 border-blue-600 ring-2 ring-blue-300/40 shadow-sm';
 if (badgeSlot) badgeSlot.innerHTML = `<span class="px-2.5 py-0.5 rounded-lg bg-blue-600 text-white font-mono font-black text-xs shadow-xs animate-scaleIn">${inCartQty}x</span>`;
 } else {
-btn.className = 'p-3 text-left flex flex-col justify-between rounded-xl bg-white min-h-[105px] transition-all active:scale-98 group relative border border-slate-100 hover:border-blue-400 shadow-2xs hover:shadow';
+btn.className = 'pos-menu-card p-3 text-left flex flex-col justify-between rounded-xl bg-white transition-all active:scale-98 group relative border border-slate-100 hover:border-blue-400 shadow-2xs hover:shadow';
 const origBadge = btn.getAttribute('data-orig-badge') || '';
 if (badgeSlot) badgeSlot.innerHTML = origBadge;
 }
@@ -5917,12 +5918,7 @@ return `
             </button>
           `;
 }).join('');
-const manualItemPill = `
-          <button type="button" onclick="openCustomItemModal()" class="min-h-[34px] px-3 py-1.5 rounded-xl font-bold text-xs whitespace-nowrap transition active:scale-95 shadow-2xs bg-amber-400 hover:bg-amber-300 text-amber-950 flex items-center gap-1 shrink-0" title="Tambah pesanan non-menu atau pesanan khusus">
-            <span>➕</span> <span>Menu Manual</span>
-          </button>
-        `;
-catList.innerHTML = manualItemPill + catButtonsHtml;
+catList.innerHTML = catButtonsHtml;
 }
 const isStockMode = !!posState.stockManagerMode;
 let filteredMenu = isStockMode
@@ -5994,17 +5990,17 @@ const stockCardStyle = isAvailable
 ? 'bg-white border border-emerald-200 hover:border-emerald-400 shadow-2xs'
 : 'bg-rose-50/90 border-2 border-rose-300 opacity-75 hover:opacity-100';
 return `
-                <button type="button" data-menu-id="${safeId}" onclick="toggleMenuAvailability('${safeId}')" class="p-3 text-left flex flex-col justify-between rounded-xl min-h-[105px] transition-all active:scale-98 relative ${stockCardStyle}">
+                <button type="button" data-menu-id="${safeId}" onclick="toggleMenuAvailability('${safeId}')" class="pos-menu-card p-3 text-left flex flex-col justify-between rounded-xl transition-all active:scale-98 relative ${stockCardStyle}">
                   <div>
                     <div class="flex items-center justify-between gap-1 mb-1">
-                      <span class="text-[10px] font-bold text-slate-400 uppercase tracking-tight">${escapeHtml(item.category || '-')}</span>
+                      <span class="text-[10px] font-bold text-slate-400 uppercase tracking-tight truncate">${escapeHtml(item.category || '-')}</span>
                       ${stockBadge}
                     </div>
                     <h4 class="font-bold text-xs sm:text-sm ${isAvailable ? 'text-slate-800' : 'text-rose-900 line-through'} leading-snug line-clamp-2">${escapeHtml(item.name)}</h4>
                   </div>
-                  <div class="flex items-center justify-between mt-2.5 pt-2">
-                    <span class="font-bold text-xs sm:text-sm text-slate-900">${formatRupiah(item.price)}</span>
-                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${isAvailable ? 'bg-slate-100 text-slate-600' : 'bg-rose-200 text-rose-900'}">Ketuk Ubah</span>
+                  <div class="flex items-center justify-between gap-1.5 mt-2 pt-1.5 shrink-0">
+                    <span class="font-bold text-xs sm:text-sm text-slate-900 whitespace-nowrap">${formatRupiah(item.price)}</span>
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${isAvailable ? 'bg-slate-100 text-slate-600' : 'bg-rose-200 text-rose-900'}">Ketuk Ubah</span>
                   </div>
                 </button>
               `;
@@ -6017,19 +6013,19 @@ const cardBorder = isSelected
 ? 'border-2 border-blue-600 ring-2 ring-blue-300/40 shadow-sm'
 : 'border border-slate-100 hover:border-blue-400 shadow-2xs hover:shadow';
 return `
-              <button type="button" data-menu-id="${safeId}" data-orig-badge="${safeBadgeAttr}" onclick="addMenuToPosCart('${safeId}')" class="p-3 text-left flex flex-col justify-between rounded-xl bg-white min-h-[105px] transition-all active:scale-98 group relative ${cardBorder}">
+              <button type="button" data-menu-id="${safeId}" data-orig-badge="${safeBadgeAttr}" onclick="addMenuToPosCart('${safeId}')" class="pos-menu-card p-3 text-left flex flex-col justify-between rounded-xl bg-white transition-all active:scale-98 group relative ${cardBorder}">
                 <div>
                   <div class="flex items-center justify-between gap-1 mb-1">
-                    <span class="text-[10px] font-bold text-slate-400 uppercase tracking-tight">${escapeHtml(item.category || '-')}</span>
+                    <span class="text-[10px] font-bold text-slate-400 uppercase tracking-tight truncate">${escapeHtml(item.category || '-')}</span>
                     <div class="pos-cart-badge-slot flex items-center shrink-0">
                       ${badgeContent}
                     </div>
                   </div>
                   <h4 class="font-bold text-xs sm:text-sm text-slate-800 leading-snug line-clamp-2">${escapeHtml(item.name)}</h4>
                 </div>
-                <div class="flex items-center justify-between mt-2.5 pt-2">
-                  <span class="font-bold text-xs sm:text-sm text-slate-900">${formatRupiah(item.price)}</span>
-                  <span class="w-6 h-6 rounded-md border border-blue-400 bg-white text-blue-600 font-bold text-xs flex items-center justify-center hover:bg-blue-600 hover:text-white transition select-none shadow-2xs">+</span>
+                <div class="flex items-center justify-between gap-1.5 mt-2 pt-1.5 shrink-0">
+                  <span class="font-bold text-xs sm:text-sm text-slate-900 whitespace-nowrap">${formatRupiah(item.price)}</span>
+                  <span class="w-6 h-6 shrink-0 rounded-md border border-blue-400 bg-white text-blue-600 font-bold text-xs flex items-center justify-center hover:bg-blue-600 hover:text-white transition select-none shadow-2xs">+</span>
                 </div>
               </button>
             `;
@@ -6037,17 +6033,17 @@ return `
 if (posState.searchQuery && posState.searchQuery.trim()) {
 const rawQ = posState.searchQuery.trim();
 cardsHtml += `
-              <button type="button" onclick="openCustomItemModal('${escapeHtml(rawQ)}')" class="p-3 text-left flex flex-col justify-between rounded-xl bg-blue-700/60 hover:bg-blue-700 border-2 border-dashed border-amber-300/80 min-h-[105px] transition-all active:scale-98 group shadow-xs">
+              <button type="button" onclick="openCustomItemModal('${escapeHtml(rawQ)}')" class="pos-menu-card p-3 text-left flex flex-col justify-between rounded-xl bg-blue-700/60 hover:bg-blue-700 border-2 border-dashed border-amber-300/80 transition-all active:scale-98 group shadow-xs">
                 <div>
                   <div class="flex items-center justify-between gap-1 mb-1">
-                    <span class="text-[10px] font-bold text-amber-300 uppercase tracking-tight">Manual / Khusus</span>
-                    <span class="px-2 py-0.5 rounded bg-amber-400 text-amber-950 font-bold text-[10px]">Open Price</span>
+                    <span class="text-[10px] font-bold text-amber-300 uppercase tracking-tight truncate">Manual / Khusus</span>
+                    <span class="px-2 py-0.5 rounded bg-amber-400 text-amber-950 font-bold text-[10px] shrink-0">Open Price</span>
                   </div>
                   <h4 class="font-bold text-xs sm:text-sm text-white leading-snug line-clamp-2">➕ "${escapeHtml(rawQ)}"</h4>
                 </div>
-                <div class="flex items-center justify-between mt-2.5 pt-2 border-t border-blue-500/50">
+                <div class="flex items-center justify-between gap-1.5 mt-2 pt-1.5 border-t border-blue-500/50 shrink-0">
                   <span class="text-[11px] text-blue-100 font-medium">Ketik harga bebas</span>
-                  <span class="w-6 h-6 rounded-md bg-amber-400 text-amber-950 font-bold text-xs flex items-center justify-center shadow-2xs">+</span>
+                  <span class="w-6 h-6 shrink-0 rounded-md bg-amber-400 text-amber-950 font-bold text-xs flex items-center justify-center shadow-2xs">+</span>
                 </div>
               </button>
             `;
@@ -6077,7 +6073,7 @@ const isOccupied = !hasOpenTab && occupiedLocations.has(loc);
 const shortLabel = loc.replace('Meja ', 'M-');
 const safeLoc = String(loc).replace(/'/g, "\\'");
 return `
-          <button type="button" onclick="selectPosLocation('${safeLoc}')" class="relative min-h-[34px] py-1 px-1 rounded-xl font-mono text-[11px] border transition active:scale-95 flex items-center justify-center ${isSelected ? 'bg-blue-600 text-white border-2 border-blue-600 shadow-xs font-extrabold' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 font-bold'}">
+          <button type="button" onclick="selectPosLocation('${safeLoc}')" class="relative min-h-[34px] py-1 px-1.5 rounded-xl font-mono text-[11px] leading-tight text-center border transition active:scale-95 flex items-center justify-center ${isSelected ? 'bg-blue-600 text-white border-2 border-blue-600 shadow-xs font-extrabold' : 'bg-white text-slate-700 border border-slate-200 hover:bg-slate-50 font-bold'}">
             ${escapeHtml(shortLabel)}
             ${hasOpenTab ? '<span class="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-amber-500 ring-1 ring-white"></span>' : (isOccupied ? '<span class="absolute top-0.5 right-0.5 w-2 h-2 rounded-full bg-indigo-500 ring-1 ring-white"></span>' : '')}
           </button>

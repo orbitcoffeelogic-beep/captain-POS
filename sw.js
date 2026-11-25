@@ -3,7 +3,7 @@
  * Mengunci seluruh app-shell lokal (HTML, CSS pre-compiled, JS bundle, logo, ikon)
  * sehingga aplikasi 100% dapat dibuka instan tanpa internet maupun CDN eksternal.
  */
-const CACHE_NAME = 'captain-pos-v6.0-prod-1';
+const CACHE_NAME = 'captain-pos-v6.0-prod-2';
 const NAV_FETCH_TIMEOUT_MS = 3500;
 const CORE_ASSETS = [
   './',
