@@ -1,18 +1,28 @@
 /**
- * CAPTAIN COFFEE POS & KDS — OFFLINE-FIRST PWA SERVICE WORKER (sw.js)
- * Mengunci file aplikasi utama, Tailwind CSS CDN, dan Google Fonts di memori Tablet Android
- * sehingga aplikasi tetap dapat dibuka 100% normal meskipun Wi-Fi mati & tablet di-restart.
+ * CAPTAIN COFFEE POS & KDS v6.0 — OFFLINE-FIRST PWA SERVICE WORKER (Zero CDN)
+ * Mengunci seluruh app-shell lokal (HTML, CSS pre-compiled, JS bundle, logo, ikon)
+ * sehingga aplikasi 100% dapat dibuka instan tanpa internet maupun CDN eksternal.
  */
-const CACHE_NAME = 'captain-pos-offline-v5.21';
+const CACHE_NAME = 'captain-pos-v6.0-prod-1';
+const NAV_FETCH_TIMEOUT_MS = 3500;
 const CORE_ASSETS = [
   './',
   './index.html',
+  './styles/app.css',
+  './js/app.bundle.js',
   './manifest.json',
+  './logo.png',
   './icon-192.png',
-  './icon-512.png',
-  'https://cdn.tailwindcss.com',
-  'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&family=JetBrains+Mono:ital,wght@0,400;0,600;0,700;0,800;1,400&family=League+Spartan:wght@600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap'
+  './icon-512.png'
 ];
+
+function fetchWithTimeout(url, options, timeoutMs) {
+  if (typeof AbortController === 'undefined') return fetch(url, options);
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  return fetch(url, Object.assign({}, options, { signal: controller.signal }))
+    .finally(() => clearTimeout(timer));
+}
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
@@ -20,11 +30,13 @@ self.addEventListener('install', (event) => {
     caches.open(CACHE_NAME).then(async (cache) => {
       for (const url of CORE_ASSETS) {
         try {
-          const req = new Request(url, { mode: url.startsWith('http') ? 'no-cors' : 'same-origin' });
+          const req = new Request(url, { mode: 'same-origin' });
           const res = await fetch(req);
-          await cache.put(url, res);
+          if (res && res.ok) {
+            await cache.put(url, res);
+          }
         } catch (err) {
-          console.warn('[SW] Gagal pre-cache aset:', url, err);
+          console.warn('[SW v6] Gagal pre-cache aset:', url, err);
         }
       }
     })
@@ -51,15 +63,26 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Jangan pernah cache panggilan API Google Apps Script (biarkan mesin SyncQueue & fetchOrdersFromSheets yang mengatur)
-  if (url.hostname.includes('script.google.com') || url.hostname.includes('script.googleusercontent.com')) {
+  // Jangan pernah cache panggilan API Google Apps Script / Gemini
+  if (
+    url.hostname.includes('script.google.com') ||
+    url.hostname.includes('script.googleusercontent.com') ||
+    url.hostname.includes('generativelanguage.googleapis.com')
+  ) {
     return;
   }
 
-  // Strategi Network-First untuk navigasi HTML utama (agar update terbaru selalu masuk saat online, tapi 100% jalan dari cache saat offline)
-  if (req.mode === 'navigate' || url.pathname.endsWith('.html') || url.pathname.endsWith('/') || url.pathname.endsWith('manifest.json') || url.pathname.endsWith('icon-192.png') || url.pathname.endsWith('icon-512.png')) {
+  // Network-First untuk dokumen & bundle aplikasi lokal agar selalu terbarui saat online, tapi instan dari cache saat offline
+  if (
+    req.mode === 'navigate' ||
+    url.pathname.endsWith('.html') ||
+    url.pathname.endsWith('/') ||
+    url.pathname.endsWith('.css') ||
+    url.pathname.endsWith('.js') ||
+    url.pathname.endsWith('manifest.json')
+  ) {
     event.respondWith(
-      fetch(req.url, { cache: 'no-store' })
+      fetchWithTimeout(req.url, { cache: 'no-store' }, NAV_FETCH_TIMEOUT_MS)
         .then((networkRes) => {
           if (networkRes && networkRes.ok) {
             const clone = networkRes.clone();
@@ -76,12 +99,12 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Strategi Cache-First dengan Stale-While-Revalidate untuk Tailwind CDN, Google Fonts, & aset statis
+  // Cache-First untuk logo & ikon statis
   event.respondWith(
     caches.match(req).then((cachedRes) => {
       const fetchPromise = fetch(req)
         .then((networkRes) => {
-          if (networkRes && (networkRes.status === 200 || networkRes.type === 'opaque')) {
+          if (networkRes && networkRes.status === 200) {
             const clone = networkRes.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(req, clone));
           }

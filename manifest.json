@@ -1,7 +1,7 @@
 {
-  "name": "",
+  "name": "Captain Coffee — POS Kasir & KDS Barista",
   "short_name": "Captain POS",
-  "description": "Smart Cafe Operations, POS Kasir, Radar Meja 2D & KDS Barista Offline-First",
+  "description": "Smart Cafe Operations, POS Kasir, Radar Meja 2D & KDS Barista Offline-First v6.0",
   "start_url": "./index.html",
   "scope": "./",
   "display": "standalone",
