@@ -25,6 +25,10 @@
 <span>🛒</span> <span>Kasir</span>
 <span id="badgePendingKasir" class="hidden px-1.5 py-0.5 rounded-full font-mono text-[10px] font-bold bg-[#FF007F] text-white">0</span>
 </button>
+<button id="pillNavRadar" type="button" onclick="switchRole('radar')" class="px-3 sm:px-4 py-1.5 rounded-full font-medium text-xs transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5 whitespace-nowrap">
+<span>🗺️</span> <span>Radar Meja</span>
+<span id="badgeRadarOccupied" class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-slate-200 text-slate-700">0/11</span>
+</button>
 <button id="pillNavBarista" type="button" onclick="switchRole('barista')" class="px-3 sm:px-4 py-1.5 rounded-full font-medium text-xs transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5 whitespace-nowrap">
 <span>☕</span> <span>Barista KDS</span>
 <span id="badgeActiveKds" class="hidden px-1.5 py-0.5 rounded-full font-mono text-[10px] font-bold bg-amber-500 text-white">0</span>
@@ -40,6 +44,9 @@
 <span id="crewPillText" class="truncate max-w-[130px]">Dimas (Kasir)</span>
 <span class="text-[10px] text-slate-400">▾</span>
 </button>
+<button id="btnHeaderUiScale" type="button" onclick="VisionAccessibilityEngine.cycleScale()" title="Ubah Ukuran Teks & Tampilan (Normal / Besar / Ekstra Besar)" class="cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-300 transition shadow-2xs">
+<span id="headerUiScaleText">Aa</span>
+</button>
 <button id="btHeaderBadge" type="button" onclick="ThermalPrinterEngine.handleHeaderBadgeClick()" title="Status Printer Bluetooth Thermal (Klik untuk Hubungkan)" class="cursor-pointer inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono font-bold bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-300 transition shadow-2xs">
 <span id="btHeaderDot" class="w-2 h-2 rounded-full bg-rose-500 animate-pulse"></span>
 <span id="btHeaderText">Hubungkan Printer</span>
@@ -51,11 +58,11 @@
 <button id="btnAudioToggle" type="button" onclick="toggleAudio()" title="Suara Notifikasi Chime Polifonik" class="p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 transition shadow-2xs">
 <span id="audioIcon" class="text-xs">🔔</span>
 </button>
-<button id="btnVoiceToggle" type="button" onclick="VoiceAnnouncerEngine.toggle()" title="Asisten Suara Bahasa Indonesia (Text-to-Speech)" class="p-2 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition shadow-2xs">
-<span id="voiceIcon" class="text-xs">🗣️</span>
-</button>
 <button id="btnThemeToggle" type="button" onclick="ThemeCockpitEngine.toggleCyberDarkMode()" title="Ganti Mode Tampilan: Light / Cyber Night Cockpit" class="p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-700 transition shadow-2xs">
 <span id="themeToggleIcon" class="text-xs">🌙</span>
+</button>
+<button type="button" onclick="syncWithGoogleSheets(true)" title="Muat Ulang & Sinkronkan Data Sekarang" class="p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 transition shadow-2xs">
+<span class="text-xs">🔄</span>
 </button>
 <button type="button" onclick="openModal('modalSettings')" title="Pengaturan Sistem & Printer" class="p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 transition shadow-2xs">
 <span class="text-xs">⚙️</span>
@@ -91,9 +98,9 @@ Good Morning, Tim Captain! ☕
 <span>📓</span> <span class="hidden sm:inline">Buku kasbon</span>
 <span id="badgeKasbonCount" class="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#FFF0F6] text-[#FF007F] border border-[#FFD6E7]">0</span>
 </button>
-<button onclick="openModal('modalPengeluaran')" class="px-5 py-2.5 sm:px-6 sm:py-3 rounded-2xl font-semibold text-sm bg-blue-600 hover:bg-blue-700 text-white shadow-sm hover:shadow-md transition active:scale-95 flex items-center gap-2" title="Catat Pengeluaran & Kas Keluar Operasional">
+<button onclick="openModal('modalPengeluaran')" class="px-4 py-2.5 sm:px-5 sm:py-3 rounded-2xl font-medium text-sm bg-white hover:bg-slate-50 text-slate-800 border border-slate-200/90 shadow-2xs hover:shadow-sm transition active:scale-95 flex items-center gap-2" title="Catat Pengeluaran & Kas Keluar Operasional">
 <span class="text-base leading-none">💸</span> <span>Pengeluaran</span>
-<span id="badgePengeluaranToday" class="whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-white text-blue-700 shadow-2xs">Rp 0</span>
+<span id="badgePengeluaranToday" class="whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200 shadow-2xs">Rp 0</span>
 </button>
 </div>
 </div>
@@ -220,44 +227,112 @@ Kalibrasi grinder 1:2 dalam 25-28 detik. Butuh resep kopi, evaluasi bahan, atau 
 </div>
 </div>
 </div>
+<div id="kasirOverdueAlarmBanner" class="hidden"></div>
 <div class="modern-card p-3.5 flex flex-wrap items-center justify-between gap-3">
-<div class="flex flex-wrap items-center gap-2 sm:gap-2.5 flex-1 min-w-[260px]">
-<div class="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200/80 text-xs font-semibold shrink-0">
-<button type="button" id="btnCashierViewKanban" onclick="switchCashierMainView('kanban')" class="px-3 py-1.5 rounded-lg bg-slate-900 text-white shadow-2xs transition flex items-center gap-1.5">
-<span>📋</span> <span>Papan Kanban</span>
-</button>
-<button type="button" id="btnCashierViewRadar" onclick="switchCashierMainView('radar')" class="px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5">
-<span>🗺️</span> <span>Radar Peta Meja</span>
-<span id="badgeRadarOccupied" class="px-1.5 py-0.2 rounded-full text-[10px] font-mono font-bold bg-blue-100 text-blue-700">0/11</span>
-</button>
-</div>
-<div class="relative flex-1 max-w-sm">
+<div class="relative flex-1 min-w-[220px] max-w-md">
 <span class="absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 text-xs">🔍</span>
 <input id="searchOrderInput" oninput="renderAll()" type="text" placeholder="Cari pesanan, meja, pelanggan..." class="w-full pl-9 pr-4 py-2 rounded-xl bg-slate-50 border border-slate-200/80 text-xs focus:outline-none focus:border-blue-500 focus:bg-white transition font-sans" />
 </div>
-<div class="flex items-center gap-2">
-<div class="flex lg:hidden items-center gap-1.5 sm:gap-2 text-xs font-mono">
-<span class="px-2 py-1 rounded-lg bg-emerald-50 text-emerald-800 border border-emerald-200 font-bold">Tunai: <span id="metricCashMobile">Rp 0</span></span>
-<span class="px-2 py-1 rounded-lg bg-cyan-50 text-cyan-800 border border-cyan-200 font-bold">QRIS: <span id="metricQrisMobile">Rp 0</span></span>
-<span class="px-2 py-1 rounded-lg bg-pink-50 text-captain-pink border border-pink-200 font-bold cursor-pointer" onclick="openModal('modalPiutang')" title="Buka Piutang & Open Tab">Tab: <span id="metricUnpaidMobile">Rp 0</span></span>
-</div>
-</div>
 <div class="flex flex-wrap items-center gap-2">
-<button onclick="openTransactionHistoryModal()" class="px-4 py-2 sm:px-5 sm:py-2.5 rounded-2xl font-semibold text-xs sm:text-sm bg-blue-600 hover:bg-blue-700 text-white shadow-sm hover:shadow-md transition active:scale-95 flex items-center gap-2">
+<button onclick="openTransactionHistoryModal()" class="px-4 py-2 sm:px-5 sm:py-2.5 rounded-2xl font-medium text-xs sm:text-sm bg-white hover:bg-slate-50 text-slate-800 border border-slate-200/90 shadow-2xs hover:shadow-sm transition active:scale-95 flex items-center gap-2">
 <span>📜</span> <span>Riwayat transaksi</span>
-<span id="badgeHistoryCount" class="ml-1 px-2 py-0.5 rounded-full font-mono text-xs font-bold bg-white/20 text-white">0</span>
+<span id="badgeHistoryCount" class="ml-1 px-2 py-0.5 rounded-full font-mono text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">0</span>
+</button>
+<button onclick="openSettlementModal()" class="px-4 py-2 sm:px-5 sm:py-2.5 rounded-2xl font-medium text-xs sm:text-sm bg-white hover:bg-slate-50 text-slate-800 border border-slate-200/90 shadow-2xs hover:shadow-sm transition active:scale-95 flex items-center gap-2">
+<span>🧾</span> <span>Settlement</span>
 </button>
 <button onclick="syncWithGoogleSheets(true)" class="px-4 py-2 sm:px-5 sm:py-2.5 rounded-2xl font-medium text-xs sm:text-sm bg-white hover:bg-slate-50 text-slate-800 border border-slate-200/90 shadow-2xs hover:shadow-sm transition active:scale-95 flex items-center gap-2">
 <span>🔄</span> <span>Refresh data</span>
 </button>
 </div>
 </div>
-<div id="radarFloorMapSection" class="hidden modern-card p-5 space-y-5">
+<div id="kanbanMobileTabSwitcher" class="flex xl:hidden items-center gap-1.5 p-1 bg-slate-100 rounded-2xl border border-slate-200 overflow-x-auto text-xs font-heading font-extrabold uppercase tracking-wider">
+<button id="tabKanbanAll" onclick="setKanbanTabletView('all')" class="flex-1 py-2 px-3 rounded-xl bg-captain-navy text-white text-center transition shadow-xs whitespace-nowrap">
+Semua Kolom
+</button>
+<button id="tabKanbanCol1" onclick="setKanbanTabletView('col1')" class="flex-1 py-2 px-2 rounded-xl text-slate-600 hover:text-captain-navy text-center transition whitespace-nowrap">
+1. Web (<span id="tabCountPending">0</span>)
+</button>
+<button id="tabKanbanCol2" onclick="setKanbanTabletView('col2')" class="flex-1 py-2 px-2 rounded-xl text-slate-600 hover:text-captain-navy text-center transition whitespace-nowrap">
+2. Diracik (<span id="tabCountProcessing">0</span>)
+</button>
+<button id="tabKanbanCol3" onclick="setKanbanTabletView('col3')" class="flex-1 py-2 px-2 rounded-xl text-slate-600 hover:text-captain-navy text-center transition whitespace-nowrap">
+3. Siap Antar (<span id="tabCountReady">0</span>)
+</button>
+<button id="tabKanbanCol4" onclick="setKanbanTabletView('col4')" class="flex-1 py-2 px-2 rounded-xl text-slate-600 hover:text-captain-navy text-center transition whitespace-nowrap">
+4. Open Tab (<span id="tabCountOpenTab">0</span>)
+</button>
+</div>
+<div id="cashierKanbanGrid" class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4 items-start">
+<div id="kanbanColPending" class="bg-slate-100/80 border border-slate-200/90 rounded-3xl p-4 flex flex-col max-h-[calc(100vh-190px)]">
+<div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-200">
+<div class="flex items-center gap-2">
+<span class="w-3 h-3 rounded-full bg-captain-pink animate-pulse"></span>
+<h2 class="font-heading font-extrabold text-sm sm:text-base uppercase tracking-wider text-captain-navy">
+1. Web Masuk
+</h2>
+</div>
+<span id="countColPending" class="font-mono text-xs font-extrabold px-2.5 py-1 rounded-full bg-captain-pink text-white">0</span>
+</div>
+<p class="text-xs text-slate-500 mb-3">
+Pesanan scan QR pelanggan. Validasi pembayaran untuk meneruskan ke Barista.
+</p>
+<div id="listColPending" class="space-y-3 overflow-y-auto pr-1 flex-1"></div>
+</div>
+<div id="kanbanColProcessing" class="bg-slate-100/80 border border-slate-200/90 rounded-3xl p-4 flex flex-col max-h-[calc(100vh-190px)]">
+<div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-200">
+<div class="flex items-center gap-2">
+<span class="w-3 h-3 rounded-full bg-cyan-500"></span>
+<h2 class="font-heading font-extrabold text-sm sm:text-base uppercase tracking-wider text-captain-navy">
+2. Diracik
+</h2>
+</div>
+<span id="countColProcessing" class="font-mono text-xs font-extrabold px-2.5 py-1 rounded-full bg-captain-navy text-captain-cyan">0</span>
+</div>
+<p class="text-xs text-slate-500 mb-3">
+Pantauan racikan aktif di bar. Ketuk tandai siap saji bila selesai diracik.
+</p>
+<div id="listColProcessing" class="space-y-3 overflow-y-auto pr-1 flex-1"></div>
+</div>
+<div id="kanbanColReady" class="bg-slate-100/80 border border-slate-200/90 rounded-3xl p-4 flex flex-col max-h-[calc(100vh-190px)]">
+<div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-200">
+<div class="flex items-center gap-2">
+<span class="w-3 h-3 rounded-full bg-emerald-500"></span>
+<h2 class="font-heading font-extrabold text-sm sm:text-base uppercase tracking-wider text-captain-navy">
+3. Siap Antar
+</h2>
+</div>
+<span id="countColReady" class="font-mono text-xs font-extrabold px-2.5 py-1 rounded-full bg-emerald-600 text-white">0</span>
+</div>
+<p class="text-xs text-slate-500 mb-3">
+Racikan selesai dan siap diantar ke meja pelanggan.
+</p>
+<div id="listColReady" class="space-y-3 overflow-y-auto pr-1 flex-1"></div>
+</div>
+<div id="kanbanColOpenTab" class="bg-slate-100/80 border border-slate-200/90 rounded-3xl p-4 flex flex-col max-h-[calc(100vh-190px)]">
+<div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-200">
+<div class="flex items-center gap-2">
+<span class="w-3 h-3 rounded-full bg-amber-500"></span>
+<h2 class="font-heading font-extrabold text-sm sm:text-base uppercase tracking-wider text-captain-navy">
+4. Open Tab
+</h2>
+</div>
+<span id="countColOpenTab" class="font-mono text-xs font-extrabold px-2.5 py-1 rounded-full bg-amber-500 text-white">0 Meja</span>
+</div>
+<p class="text-xs text-slate-500 mb-3">
+Tagihan meja berjalan (bayar di akhir). Tambah ronde atau selesaikan saat tamu pulang.
+</p>
+<div id="listColOpenTab" class="space-y-3 overflow-y-auto pr-1 flex-1"></div>
+</div>
+</div>
+</section>
+<section id="viewRadar" class="hidden space-y-5">
+<div id="radarFloorMapSection" class="modern-card p-5 space-y-5">
 <div class="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200/80">
 <div>
 <div class="flex items-center gap-2">
 <span class="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold uppercase tracking-wider bg-blue-600 text-white">LIVE RADAR 2D</span>
-<h2 class="font-bold text-base sm:text-lg text-slate-900">Peta Okupansi Meja & Zona Kedai Real-Time</h2>
+<h2 class="font-bold text-base sm:text-lg text-slate-900">Peta Okupansi Meja &amp; Zona Kedai Real-Time</h2>
 </div>
 <p class="text-xs text-slate-500 mt-0.5">Tap meja kosong untuk langsung buat pesanan POS, atau tap meja aktif untuk tambah ronde / pelunasan.</p>
 </div>
@@ -271,67 +346,6 @@ Kalibrasi grinder 1:2 dalam 25-28 detik. Butuh resep kopi, evaluasi bahan, atau 
 </div>
 </div>
 <div id="radarFloorMapGrid" class="space-y-5"></div>
-</div>
-<div id="kanbanMobileTabSwitcher" class="flex lg:hidden items-center gap-1.5 p-1 bg-slate-100 rounded-2xl border border-slate-200 overflow-x-auto text-xs font-heading font-extrabold uppercase tracking-wider">
-<button id="tabKanbanAll" onclick="setKanbanTabletView('all')" class="flex-1 py-2 px-3 rounded-xl bg-captain-navy text-white text-center transition shadow-xs">
-Semua Kolom
-</button>
-<button id="tabKanbanCol1" onclick="setKanbanTabletView('col1')" class="flex-1 py-2 px-2 rounded-xl text-slate-600 hover:text-captain-navy text-center transition whitespace-nowrap">
-1. Baru (<span id="tabCountPending">0</span>)
-</button>
-<button id="tabKanbanCol2" onclick="setKanbanTabletView('col2')" class="flex-1 py-2 px-2 rounded-xl text-slate-600 hover:text-captain-navy text-center transition whitespace-nowrap">
-2. Open Tab (<span id="tabCountOpenTab">0</span>)
-</button>
-<button id="tabKanbanCol3" onclick="setKanbanTabletView('col3')" class="flex-1 py-2 px-2 rounded-xl text-slate-600 hover:text-captain-navy text-center transition whitespace-nowrap">
-3. Diproses (<span id="tabCountProcessing">0</span>)
-</button>
-</div>
-<div id="cashierKanbanGrid" class="grid grid-cols-1 lg:grid-cols-3 gap-5 items-start">
-<div id="kanbanColPending" class="bg-slate-100/80 border border-slate-200/90 rounded-3xl p-4 flex flex-col max-h-[calc(100vh-190px)]">
-<div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-200">
-<div class="flex items-center gap-2">
-<span class="w-3 h-3 rounded-full bg-captain-pink animate-pulse"></span>
-<h2 class="font-heading font-extrabold text-base uppercase tracking-wider text-captain-navy">
-1. Daftar Pesanan Baru
-</h2>
-</div>
-<span id="countColPending" class="font-mono text-xs font-extrabold px-2.5 py-1 rounded-full bg-captain-pink text-white">0</span>
-</div>
-<p class="text-xs text-slate-500 mb-3">
-Pesanan dari scan QR meja pelanggan. Validasi pembayaran atau aktifkan <strong>Open Tab / Kasbon</strong> untuk meneruskan ke layar Barista.
-</p>
-<div id="listColPending" class="space-y-3.5 overflow-y-auto pr-1 flex-1"></div>
-</div>
-<div id="kanbanColOpenTab" class="bg-slate-100/80 border border-slate-200/90 rounded-3xl p-4 flex flex-col max-h-[calc(100vh-190px)]">
-<div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-200">
-<div class="flex items-center gap-2">
-<span class="w-3 h-3 rounded-full bg-amber-500"></span>
-<h2 class="font-heading font-extrabold text-base uppercase tracking-wider text-captain-navy">
-2. Open Table / Belum Bayar
-</h2>
-</div>
-<span id="countColOpenTab" class="font-mono text-xs font-extrabold px-2.5 py-1 rounded-full bg-amber-500 text-white">0 Meja</span>
-</div>
-<p class="text-xs text-slate-500 mb-3">
-Akumulasi tagihan meja berjalan (*bayar di akhir*). Klik <strong>+ Tambah Menu</strong> untuk *repeat order* (Ronde 2, 3, dst) atau <strong>Selesaikan</strong> saat tamu pulang.
-</p>
-<div id="listColOpenTab" class="space-y-3.5 overflow-y-auto pr-1 flex-1"></div>
-</div>
-<div id="kanbanColProcessing" class="bg-slate-100/80 border border-slate-200/90 rounded-3xl p-4 flex flex-col max-h-[calc(100vh-190px)]">
-<div class="flex items-center justify-between pb-3 mb-3 border-b border-slate-200">
-<div class="flex items-center gap-2">
-<span class="w-3 h-3 rounded-full bg-cyan-500"></span>
-<h2 class="font-heading font-extrabold text-base uppercase tracking-wider text-captain-navy">
-3. Sedang Diproses
-</h2>
-</div>
-<span id="countColProcessing" class="font-mono text-xs font-extrabold px-2.5 py-1 rounded-full bg-captain-navy text-captain-cyan">0</span>
-</div>
-<p class="text-xs text-slate-500 mb-3">
-Pantauan racikan aktif di bar. Tiket berlabel <strong>SIAP SAJI</strong> siap diantar runner ke meja pelanggan.
-</p>
-<div id="listColProcessing" class="space-y-3.5 overflow-y-auto pr-1 flex-1"></div>
-</div>
 </div>
 </section>
 <section id="viewBarista" class="hidden space-y-5">
@@ -411,7 +425,7 @@ Pesanan baru langsung tampil di KDS Barista untuk segera diracik.
 </div>
 <div class="flex flex-wrap items-center gap-1.5 shrink-0">
 <button type="button" onclick="toggleModalMinimize('modalPos')" class="btn-modal-minimize px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-semibold text-xs transition flex items-center gap-1" title="Sembunyikan/tampilkan filter & header agar daftar menu lebih luas">
-<span>▴</span> <span>Ringkas Filter</span>
+<span class="minimize-icon">▴</span> <span class="minimize-label">Ringkas Filter</span>
 </button>
 <button type="button" id="btnToggleStockManager" onclick="togglePosStockManagerMode()" class="px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition active:scale-95 flex items-center gap-1 shrink-0" title="Tandai menu habis / tersedia (langsung tersimpan ke Google Sheets)">
 <span>📦</span> <span id="lblToggleStockManager">Kelola Stok</span>
@@ -444,7 +458,7 @@ Pesanan baru langsung tampil di KDS Barista untuk segera diracik.
 <button type="button" onclick="togglePosCartExpand()" class="px-2.5 py-1 rounded-xl bg-white hover:bg-blue-50 text-blue-700 border border-slate-200 text-[11px] font-bold transition shadow-2xs">
 ▾ Ubah Meja/Nama
 </button>
-<button type="button" onclick="closeModal('modalPos')" title="Tutup Modal" class="w-7 h-7 rounded-full border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 flex items-center justify-center text-xs font-bold transition">✕</button>
+<button type="button" onclick="requestSafeCloseModal('modalPos')" title="Tutup Modal" class="w-7 h-7 rounded-full border border-slate-200 bg-white hover:bg-slate-100 text-slate-500 flex items-center justify-center text-xs font-bold transition">✕</button>
 </div>
 </div>
 <div id="posTopConfigSection" class="space-y-2.5 pb-2">
@@ -457,7 +471,7 @@ Pesanan baru langsung tampil di KDS Barista untuk segera diracik.
 <span class="text-[10px] text-amber-600 font-semibold">● Open Tab</span>
 <span class="text-[10px] text-indigo-600 font-semibold">● Terisi</span>
 </div>
-<button type="button" onclick="closeModal('modalPos')" title="Tutup Modal" class="w-7 h-7 rounded-full border border-slate-200 hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center text-xs font-bold transition">✕</button>
+<button type="button" onclick="requestSafeCloseModal('modalPos')" title="Tutup Modal" class="w-7 h-7 rounded-full border border-slate-200 hover:bg-slate-100 text-slate-400 hover:text-slate-600 flex items-center justify-center text-xs font-bold transition">✕</button>
 </div>
 <div id="posTableSelector" class="pos-table-grid"></div>
 <div id="posOccupiedBanner" class="hidden mt-1.5 px-2.5 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200 flex items-center justify-between gap-2 text-[11px]">
@@ -649,7 +663,7 @@ Bayar Open Tab
 </div>
 <div class="flex items-center gap-2">
 <button type="button" onclick="toggleModalMinimize('modalCheckoutTab')" class="btn-modal-minimize px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition flex items-center gap-1" title="Ringkas filter & kalkulator agar daftar rincian tiket lebih luas">
-<span>▴</span> <span>Ringkas Filter</span>
+<span class="minimize-icon">▴</span> <span class="minimize-label">Ringkas Filter</span>
 </button>
 <button onclick="closeModal('modalCheckoutTab')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center text-sm font-semibold transition">✕</button>
 </div>
@@ -805,7 +819,7 @@ Batal
 </div>
 <div class="flex items-center gap-1.5 shrink-0">
 <button type="button" onclick="toggleModalMinimize('modalTableDetail')" class="btn-modal-minimize px-2 py-1 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-semibold transition flex items-center gap-1" title="Ringkas header meja">
-<span>▴</span> <span>Ringkas</span>
+<span class="minimize-icon">▴</span> <span class="minimize-label">Ringkas</span>
 </button>
 <button type="button" onclick="closeModal('modalTableDetail')" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-600 flex items-center justify-center text-sm font-semibold transition active:scale-95 shrink-0">✕</button>
 </div>
@@ -870,7 +884,7 @@ Kelola kasbon per pelanggan, pelunasan bertahap/cicilan, dan arsip riwayat lunas
 </div>
 <div class="flex items-center gap-2">
 <button type="button" onclick="toggleModalMinimize('modalPiutang')" class="btn-modal-minimize px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition flex items-center gap-1.5" title="Ringkas header & kolom pencarian agar detail kasbon lebih leluasa">
-<span>▴</span> <span>Ringkas Filter</span>
+<span class="minimize-icon">▴</span> <span class="minimize-label">Ringkas Filter</span>
 </button>
 <button type="button" onclick="closeModal('modalPiutang')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center text-sm font-semibold transition active:scale-95">✕</button>
 </div>
@@ -959,7 +973,7 @@ Catat belanja bahan baku darurat & kas keluar agar rekonsiliasi kasir akhir shif
 </div>
 <div class="flex items-center gap-2">
 <button type="button" onclick="toggleModalMinimize('modalPengeluaran')" class="btn-modal-minimize px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition flex items-center gap-1.5" title="Ringkas header, kartu ringkasan & filter agar tabel pengeluaran lebih luas">
-<span>▴</span> <span>Ringkas Filter</span>
+<span class="minimize-icon">▴</span> <span class="minimize-label">Ringkas Filter</span>
 </button>
 <button onclick="closeModal('modalPengeluaran')" class="w-9 h-9 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center text-sm font-semibold transition">✕</button>
 </div>
@@ -1203,7 +1217,7 @@ Riwayat transaksi kasir
 </div>
 <div class="flex items-center gap-2">
 <button type="button" onclick="toggleModalMinimize('modalHistory')" class="btn-modal-minimize px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition flex items-center gap-1.5" title="Ringkas kartu ringkasan & filter agar daftar transaksi lebih luas">
-<span>▴</span> <span>Ringkas Filter</span>
+<span class="minimize-icon">▴</span> <span class="minimize-label">Ringkas Filter</span>
 </button>
 <button onclick="closeModal('modalHistory')" class="w-9 h-9 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white flex items-center justify-center font-mono text-lg transition">✕</button>
 </div>
@@ -1340,7 +1354,7 @@ Antrean Sinkronisasi Lokal (IndexedDB)
 </div>
 <div class="flex items-center gap-2">
 <button type="button" onclick="toggleModalMinimize('modalSyncQueue')" class="btn-modal-minimize px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold transition flex items-center gap-1" title="Ringkas header & kartu status">
-<span>▴</span> <span>Ringkas</span>
+<span class="minimize-icon">▴</span> <span class="minimize-label">Ringkas</span>
 </button>
 <button onclick="closeModal('modalSyncQueue')" class="w-8 h-8 rounded-xl bg-slate-800 text-slate-300 hover:text-white flex items-center justify-center font-mono">✕</button>
 </div>
@@ -1447,7 +1461,7 @@ Rekonsiliasi uang kas fisik laci sebelum pergantian shift / closing
 </div>
 <div class="flex items-center gap-2">
 <button type="button" onclick="toggleModalMinimize('modalSettlement')" class="btn-modal-minimize px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold transition flex items-center gap-1" title="Ringkas rincian metrik agar area input & riwayat lebih leluasa">
-<span>▴</span> <span>Ringkas</span>
+<span class="minimize-icon">▴</span> <span class="minimize-label">Ringkas</span>
 </button>
 <button type="button" onclick="closeModal('modalSettlement')" class="w-8 h-8 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-500 hover:text-slate-800 flex items-center justify-center text-xs font-semibold transition active:scale-95">✕</button>
 </div>
@@ -1516,9 +1530,14 @@ Riwayat Settlement
 <span id="settlementSysKasbon" class="font-mono font-bold">Rp 0</span>
 </div>
 </div>
-<div class="pt-2 border-t border-slate-200 flex justify-between items-center bg-blue-50/70 p-2.5 rounded-xl">
+<div class="pt-2 border-t border-slate-200 flex flex-wrap justify-between items-center gap-2 bg-blue-50/70 p-2.5 rounded-xl">
 <span class="font-bold text-slate-800">Target Uang Fisik di Laci:</span>
+<div class="flex items-center gap-2">
 <span id="settlementTargetCash" class="font-mono font-extrabold text-base text-blue-700">Rp 0</span>
+<button type="button" onclick="openSettlementDetail('active')" class="px-2.5 py-1 rounded-xl bg-white hover:bg-blue-50 text-blue-700 border border-blue-200 text-[11px] font-bold transition shadow-2xs active:scale-95">
+🔍 Detail Shift
+</button>
+</div>
 </div>
 </div>
 <div class="pt-1 space-y-2">
@@ -1571,6 +1590,31 @@ Refresh
 </div>
 <div id="settlementHistoryList" class="modal-detail-expandable space-y-3 max-h-[58vh] overflow-y-auto pr-1">
 </div>
+</div>
+</div>
+</div>
+<div id="modalSettleDetail" class="fixed inset-0 z-[70] hidden bg-slate-900/65 flex items-center justify-center p-2 sm:p-4 overflow-hidden v6-modal-backdrop">
+<div class="v6-modal-card modal-shell-h bg-white rounded-3xl max-w-4xl w-full max-h-[92dvh] flex flex-col shadow-2xl border border-slate-200 overflow-hidden">
+<div class="px-5 py-4 bg-slate-900 text-white flex items-center justify-between gap-3 shrink-0">
+<div class="min-w-0">
+<h3 id="sdTitle" class="font-bold text-base sm:text-lg tracking-tight truncate">🔍 Detail Settlement</h3>
+<div id="sdSub" class="text-[11px] text-slate-300 mt-0.5 flex flex-wrap items-center gap-2"></div>
+</div>
+<button type="button" onclick="closeModal('modalSettleDetail')" class="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-white flex items-center justify-center text-sm font-bold shrink-0">✕</button>
+</div>
+<div class="px-4 sm:px-5 pt-3 pb-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center gap-1.5 shrink-0">
+<button id="sdTabSummary" type="button" onclick="switchSettleDetailTab('summary')" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white shadow-2xs transition">Ringkasan</button>
+<button id="sdTabSales" type="button" onclick="switchSettleDetailTab('sales')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 transition">Omzet (<span id="sdCntSales">0</span>)</button>
+<button id="sdTabExp" type="button" onclick="switchSettleDetailTab('expenses')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 transition">Pengeluaran (<span id="sdCntExp">0</span>)</button>
+<button id="sdTabKasbon" type="button" onclick="switchSettleDetailTab('kasbon')" class="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 transition">Kasbon Baru (<span id="sdCntKasbon">0</span>)</button>
+</div>
+<div class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-5 space-y-3 text-xs">
+<div id="sdWarn" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 font-medium"></div>
+<div id="sdBody" class="space-y-3"></div>
+</div>
+<div class="px-5 py-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between gap-2 shrink-0">
+<button id="sdBtnPrint" type="button" onclick="printCurrentSettleDetail()" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs shadow-sm transition active:scale-95">🖨️ Cetak Detail</button>
+<button type="button" onclick="closeModal('modalSettleDetail')" class="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 font-semibold text-xs transition">Tutup</button>
 </div>
 </div>
 </div>
@@ -1714,6 +1758,9 @@ Putuskan
 </button>
 <button type="button" onclick="playNotificationSound('ready'); showToast('🔊 Memutar Suara Siap Saji', 'emerald');" class="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-semibold transition active:scale-95 flex items-center gap-1.5 shadow-2xs">
 <span>✅</span> <span>Tes Siap Saji</span>
+</button>
+<button id="btnVoiceToggle" type="button" onclick="VoiceAnnouncerEngine.toggle()" title="Asisten Suara Bahasa Indonesia (Text-to-Speech)" class="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 border border-slate-300 text-xs font-semibold transition active:scale-95 flex items-center gap-1.5 shadow-2xs">
+<span id="voiceIcon">🔇</span> <span id="voiceToggleLabel">Suara Robot (TTS): MATI</span>
 </button>
 </div>
 </div>

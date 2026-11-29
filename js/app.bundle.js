@@ -722,7 +722,35 @@ document.body.classList.toggle('vision-high-contrast', Boolean(p.highContrast));
 document.body.classList.toggle('vision-warm-screen', Boolean(p.warmScreen));
 }
 }
+this.updateHeaderPill(p);
 return p;
+},
+updateHeaderPill(prefs) {
+if (typeof document === 'undefined') return;
+const p = prefs || this.getPrefs();
+const btn = document.getElementById('btnHeaderUiScale');
+const lbl = document.getElementById('headerUiScaleText');
+if (lbl) {
+lbl.textContent = p.textScale === 'xlarge' ? 'Aa++' : (p.textScale === 'large' ? 'Aa+' : 'Aa');
+}
+if (btn) {
+const isScaled = p.textScale !== 'normal';
+btn.className = isScaled
+? 'cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold bg-blue-600 text-white border border-blue-600 transition shadow-2xs'
+: 'cursor-pointer inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-bold bg-white hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-300 transition shadow-2xs';
+}
+},
+cycleScale() {
+const cur = this.getPrefs().textScale;
+const next = cur === 'normal' ? 'large' : (cur === 'large' ? 'xlarge' : 'normal');
+const applied = this.setScale(next);
+if (typeof global.showToast === 'function') {
+const msg = next === 'xlarge'
+? '👁️ Ukuran Tampilan: Ekstra Besar (125%)'
+: (next === 'large' ? '👁️ Ukuran Tampilan: Besar (112%)' : '👁️ Ukuran Tampilan: Normal (100%)');
+global.showToast(msg, 'blue');
+}
+return applied;
 },
 setScale(scale) {
 const p = this.getPrefs();
@@ -870,7 +898,7 @@ const pending = await SyncQueue.getPendingItems();
 outboxCount = Array.isArray(pending) ? pending.length : 0;
 }
 } catch (_) {}
-const tierLabel = (typeof DeviceTierEngine !== 'undefined' && DeviceTierEngine.isLiteMode)
+const tierLabel = (typeof DeviceTierEngine !== 'undefined' && typeof DeviceTierEngine.isLiteMode === 'function' && DeviceTierEngine.isLiteMode())
 ? 'Lite (RAM 2GB)'
 : 'Full';
 const floatAmt = (typeof ShiftEngine !== 'undefined' && typeof ShiftEngine.getOpeningFloat === 'function')
@@ -1592,19 +1620,6 @@ let MENU_CATALOG = [
 "defaultMod": "Regular"
 },
 {
-"id": "hm4",
-"name": "Chicken Blackpepper",
-"price": 20000,
-"category": "hangout",
-"mainTab": "makanan",
-"badge": "Populer",
-"is_available": true,
-"image": "https://raw.githubusercontent.com/orbitcoffeelogic-beep/captain-digital-menu/main/chicken%20blackpepper.png",
-"description": "",
-"options": {},
-"defaultMod": "Regular"
-},
-{
 "id": "hm5",
 "name": "Ayam Cabe Garam",
 "price": 20000,
@@ -1864,19 +1879,6 @@ let MENU_CATALOG = [
 "defaultMod": "Regular"
 },
 {
-"id": "th3",
-"name": "Tahu Gejrot",
-"price": 12000,
-"category": "tahu",
-"mainTab": "makanan",
-"badge": "",
-"is_available": true,
-"image": "https://images.unsplash.com/photo-1626200419143-f28427e1f13b?auto=format&fit=crop&w=600&q=80",
-"description": "",
-"options": {},
-"defaultMod": "Regular"
-},
-{
 "id": "tb1",
 "name": "Nasi Putih",
 "price": 5000,
@@ -1946,15 +1948,19 @@ const PosIDB = {
 db: null,
 DB_NAME: 'captain_pos_db',
 DB_VERSION: 2,
-async init() {
-return new Promise((resolve) => {
-if (!window.indexedDB) {
-console.warn('Browser tidak mendukung IndexedDB, beralih ke localStorage.');
-return resolve(null);
-}
-const req = indexedDB.open(PosIDB.DB_NAME, PosIDB.DB_VERSION);
-req.onupgradeneeded = (e) => {
-const db = e.target.result;
+OUTBOX_LS_KEY: 'CAPTAIN_V6_OUTBOX_LS',
+_lsSeq: Date.now(),
+_readLsOutbox() {
+try {
+const raw = localStorage.getItem(PosIDB.OUTBOX_LS_KEY);
+const arr = raw ? JSON.parse(raw) : [];
+return Array.isArray(arr) ? arr : [];
+} catch (_) { return []; }
+},
+_writeLsOutbox(list) {
+try { localStorage.setItem(PosIDB.OUTBOX_LS_KEY, JSON.stringify(list || [])); } catch (_) {}
+},
+_ensureStores(db) {
 if (!db.objectStoreNames.contains('orders')) {
 db.createObjectStore('orders', { keyPath: 'orderId' });
 }
@@ -1978,34 +1984,70 @@ db.createObjectStore('app_meta', { keyPath: 'key' });
 if (!db.objectStoreNames.contains('privileges')) {
 db.createObjectStore('privileges', { keyPath: 'id' });
 }
-};
-req.onsuccess = (e) => {
-PosIDB.db = e.target.result;
-console.log('✅ IndexedDB captain_pos_db siap.');
-resolve(PosIDB.db);
-};
-req.onerror = (e) => {
-console.error('IndexedDB open error:', e.target.error);
-resolve(null);
-};
+},
+_openWithRetry(versionNum) {
+return new Promise((resolve) => {
+try {
+const req = versionNum ? indexedDB.open(PosIDB.DB_NAME, versionNum) : indexedDB.open(PosIDB.DB_NAME);
+req.onupgradeneeded = (e) => { PosIDB._ensureStores(e.target.result); };
+req.onsuccess = (e) => resolve(e.target.result);
+req.onerror = () => resolve(null);
+} catch (_) { resolve(null); }
 });
 },
+async _migrateLsOutboxToIdb() {
+if (!PosIDB.db) return;
+const lsItems = PosIDB._readLsOutbox();
+if (!lsItems.length) return;
+for (const item of lsItems) {
+if (!item) continue;
+const copy = Object.assign({}, item);
+delete copy.id;
+await PosIDB.put('outbox', copy);
+}
+PosIDB._writeLsOutbox([]);
+},
+async init() {
+if (!window.indexedDB) {
+console.warn('Browser tidak mendukung IndexedDB, beralih ke localStorage.');
+return null;
+}
+let db = await PosIDB._openWithRetry(PosIDB.DB_VERSION);
+if (!db) db = await PosIDB._openWithRetry(0);
+if (db) {
+PosIDB.db = db;
+await PosIDB._migrateLsOutboxToIdb();
+console.log('✅ IndexedDB captain_pos_db siap.');
+}
+return PosIDB.db;
+},
 async getAll(storeName) {
-if (!PosIDB.db) return [];
+if (!PosIDB.db) return storeName === 'outbox' ? PosIDB._readLsOutbox() : [];
 return new Promise((resolve) => {
 try {
 const tx = PosIDB.db.transaction(storeName, 'readonly');
 const store = tx.objectStore(storeName);
 const req = store.getAll();
 req.onsuccess = () => resolve(req.result || []);
-req.onerror = () => resolve([]);
+req.onerror = () => resolve(storeName === 'outbox' ? PosIDB._readLsOutbox() : []);
 } catch (err) {
-resolve([]);
+resolve(storeName === 'outbox' ? PosIDB._readLsOutbox() : []);
 }
 });
 },
 async put(storeName, value) {
-if (!PosIDB.db) return null;
+if (!PosIDB.db) {
+if (storeName === 'outbox' && value) {
+const list = PosIDB._readLsOutbox();
+const item = Object.assign({}, value);
+if (!item.id) item.id = ++PosIDB._lsSeq;
+const idx = list.findIndex(x => x && x.id === item.id);
+if (idx >= 0) list[idx] = item; else list.push(item);
+PosIDB._writeLsOutbox(list);
+return item.id;
+}
+return null;
+}
 return new Promise((resolve) => {
 try {
 const tx = PosIDB.db.transaction(storeName, 'readwrite');
@@ -2019,7 +2061,7 @@ resolve(null);
 });
 },
 async putBulk(storeName, items) {
-if (!PosIDB.db || !Array.isArray(items)) return;
+if (!PosIDB.db || !Array.isArray(items) || items.length === 0) return;
 return new Promise((resolve) => {
 try {
 const tx = PosIDB.db.transaction(storeName, 'readwrite');
@@ -2033,7 +2075,14 @@ resolve(false);
 });
 },
 async delete(storeName, key) {
-if (!PosIDB.db) return;
+if (!PosIDB.db) {
+if (storeName === 'outbox') {
+const list = PosIDB._readLsOutbox().filter(x => x && x.id !== key);
+PosIDB._writeLsOutbox(list);
+return true;
+}
+return false;
+}
 return new Promise((resolve) => {
 try {
 const tx = PosIDB.db.transaction(storeName, 'readwrite');
@@ -2047,6 +2096,7 @@ resolve(false);
 });
 },
 async clear(storeName) {
+if (storeName === 'outbox') PosIDB._writeLsOutbox([]);
 if (!PosIDB.db) return;
 return new Promise((resolve) => {
 try {
@@ -2190,13 +2240,15 @@ triggerHaptic([20, 30, 20]);
 showToast('✔️ Metode bayar #' + order.orderId + ' dialihkan dari ' + oldMethod + ' ke ' + newMethod + '!', 'emerald');
 if (typeof sendActionToSheets === 'function') {
 sendActionToSheets({
-action: 'UPDATE_STATUS',
+action: 'UPDATE_PAYMENT_METHOD',
 orderId: order.orderId,
 newStatus: order.status,
 metodeBayar: newMethod,
 settledAtMs: order.settledAtMs || 0,
 metodeLama: oldMethod,
-catatan: reason ? (reason + ' (oleh ' + activeCrewName + ')') : ('Koreksi dari ' + oldMethod + ' ke ' + newMethod + ' oleh ' + activeCrewName)
+actor: activeCrewName,
+reason: reason || `Koreksi dari ${oldMethod} ke ${newMethod} oleh ${activeCrewName}`,
+catatan: reason ? `${reason} (oleh ${activeCrewName})` : `Koreksi dari ${oldMethod} ke ${newMethod} oleh ${activeCrewName}`
 });
 }
 targetOrderToSwitchPay = null;
@@ -2240,11 +2292,13 @@ if (!loc) return;
 const nowMs = Date.now();
 appState.clearedTables = appState.clearedTables || {};
 appState.clearedTables[loc] = Math.max(Number(appState.clearedTables[loc]) || 0, nowMs);
+const changedClearedOrders = [];
 (appState.orders || []).forEach(o => {
 if (o.location === loc && o.status !== 'BATAL' && !o.isTableCleared && o.status === 'SELESAI' && o.paymentStatus !== 'OPEN TAB' && o.paymentStatus !== 'BELUM LUNAS') {
 o.isTableCleared = true;
 o.tableClearedAtMs = nowMs;
 o.lastModifiedAtMs = nowMs;
+changedClearedOrders.push(o);
 }
 });
 saveState();
@@ -2256,8 +2310,8 @@ if (typeof PosSyncBus !== 'undefined') {
 PosSyncBus.broadcast('TABLE_CLEARED', { location: loc, clearedAtMs: nowMs });
 }
 try {
-if (typeof PosIDB !== 'undefined' && PosIDB.db && Array.isArray(appState.orders)) {
-PosIDB.putBulk('orders', appState.orders);
+if (typeof PosIDB !== 'undefined' && PosIDB.db && changedClearedOrders.length > 0) {
+PosIDB.putBulk('orders', changedClearedOrders);
 }
 } catch (e) {}
 if (typeof sendActionToSheets === 'function') {
@@ -2353,7 +2407,7 @@ const nowMs = data.payload.clearedAtMs || Date.now();
 appState.clearedTables = appState.clearedTables || {};
 appState.clearedTables[loc] = Math.max(Number(appState.clearedTables[loc]) || 0, nowMs);
 (appState.orders || []).forEach(o => {
-if (o.location === loc && o.status !== 'BATAL' && !o.isTableCleared) {
+if (o.location === loc && o.status === 'SELESAI' && o.paymentStatus !== 'OPEN TAB' && o.paymentStatus !== 'BELUM LUNAS' && !o.isTableCleared) {
 o.isTableCleared = true;
 o.tableClearedAtMs = nowMs;
 }
@@ -2376,7 +2430,7 @@ break;
 case 'MENU_STOCK_CHANGED':
 if (data.payload && data.payload.menuId !== undefined) {
 const mId = String(data.payload.menuId);
-const avail = data.payload.is_available !== false;
+const avail = (data.payload.isAvailable !== undefined) ? data.payload.isAvailable !== false : data.payload.is_available !== false;
 const menuEntry = (MENU_CATALOG || []).find(m => String(m.id) === mId);
 if (menuEntry) menuEntry.is_available = avail;
 const unavailSet = new Set((appState.unavailableMenuIds || []).map(String));
@@ -2434,7 +2488,7 @@ networkOnline: navigator.onLine,
 outboxCache: [],
 MAX_ATTEMPTS: 8,
 BATCH_SIZE: 5,
-PIN_REQUIRED_ACTIONS: ['CREATE_ORDER', 'UPDATE_STATUS', 'TOGGLE_ITEM_STATUS', 'UPDATE_PAYMENT_METHOD', 'SETTLE_KASBON', 'PARTIAL_SETTLE_KASBON', 'ADD_EXPENSE', 'SETTLEMENT_SHIFT', 'CLEAR_TABLE'],
+PIN_REQUIRED_ACTIONS: ['CREATE_ORDER', 'UPDATE_STATUS', 'TOGGLE_ITEM_STATUS', 'UPDATE_PAYMENT_METHOD', 'SPLIT_TAB_ITEMS', 'SET_MENU_AVAILABILITY', 'SETTLE_KASBON', 'PARTIAL_SETTLE_KASBON', 'ADD_EXPENSE', 'DELETE_EXPENSE', 'SETTLEMENT_SHIFT', 'CLEAR_TABLE'],
 backoffMs(attempts) {
 return Math.min(5000 * Math.pow(2, Math.max(0, attempts - 1)), 300000);
 },
@@ -2443,10 +2497,123 @@ if (!item || !item.payload) return;
 const act = String(item.action || '').toUpperCase();
 if (act === 'UPDATE_STATUS') item.payload.staleSafe = true;
 if (SyncQueue.PIN_REQUIRED_ACTIONS.includes(act)) {
-const activePin = appState?.activeCrew?.pin || currentStaffPin;
+const activePin = currentStaffPin || appState?.activeCrew?.pin;
 if (activePin && (overwritePin || !item.payload.staff_pin)) {
 item.payload.staff_pin = activePin;
 }
+}
+},
+async recoverPendingFromAppState() {
+try {
+const outbox = await PosIDB.getAll('outbox');
+const queuedOrders = new Set();
+const queuedExpenses = new Set();
+for (const it of outbox) {
+if (!it) continue;
+const act = String(it.action || '').toUpperCase();
+if (act === 'CREATE_ORDER' && (it.orderId || it.payload?.orderId)) {
+queuedOrders.add(String(it.orderId || it.payload.orderId));
+}
+if ((act === 'ADD_EXPENSE' || act === 'TAMBAH_PENGELUARAN') && it.payload?.id) {
+queuedExpenses.add(String(it.payload.id));
+}
+}
+const activeStaff = appState?.activeCrew || { nama: 'Kasir', pin: '1234' };
+let recovered = 0;
+for (const o of (appState?.orders || [])) {
+if (!o || o.syncStatus !== 'pending' || !o.orderId) continue;
+if (queuedOrders.has(String(o.orderId))) continue;
+const summaryStr = (o.items || []).map(it => `${it.qty}x ${it.name}`).join(', ') || '-';
+const notesStr = (o.items || []).map(it => it.note ? `${it.name}: ${it.note}` : '').filter(Boolean).join(' • ') || '-';
+const payload = {
+action: 'CREATE_ORDER',
+orderId: o.orderId,
+meja: o.location || 'Meja 01',
+nama: o.customerName || 'Pelanggan',
+rincian: summaryStr,
+catatan: o.paymentStatus === 'OPEN TAB' ? (notesStr === '-' ? '[OPEN TAB]' : `[OPEN TAB] ${notesStr}`) : notesStr,
+total: Number(o.totalPrice) || 0,
+subtotal: Number(o.subtotal) || Number(o.totalPrice) || 0,
+diskon: Number(o.discount) || 0,
+metodeBayar: o.paymentMethod || 'Tunai',
+status: o.status || 'DIPROSES',
+settledAtMs: o.settledAtMs || 0,
+items_json: JSON.stringify(o.items || []),
+meta_json: o.meta_json ? JSON.stringify(o.meta_json) : undefined,
+staff: activeStaff.nama || 'Kasir',
+staff_pin: currentStaffPin || activeStaff.pin || '',
+actor: activeStaff.nama || 'Kasir'
+};
+await PosIDB.put('outbox', {
+action: 'CREATE_ORDER',
+payload,
+orderId: o.orderId,
+status: 'pending',
+attempts: 0,
+createdAt: o.createdAtMs || Date.now(),
+lastError: null
+});
+queuedOrders.add(String(o.orderId));
+recovered++;
+}
+for (const ex of (appState?.pengeluaran || [])) {
+if (!ex || ex.syncStatus !== 'pending' || !ex.id) continue;
+if (queuedExpenses.has(String(ex.id))) continue;
+const payload = {
+action: 'ADD_EXPENSE',
+id: ex.id,
+kategori: ex.kategori || 'Operasional',
+keterangan: ex.keterangan || '-',
+nominal: Number(ex.nominal) || 0,
+sumberDana: ex.sumberDana || 'Kas Tunai (Laci)',
+staff: ex.staff || activeStaff.nama || 'Kasir',
+staff_pin: currentStaffPin || activeStaff.pin || '',
+actor: ex.staff || activeStaff.nama || 'Kasir'
+};
+await PosIDB.put('outbox', {
+action: 'ADD_EXPENSE',
+payload,
+orderId: ex.id,
+status: 'pending',
+attempts: 0,
+createdAt: ex.createdAtMs || Date.now(),
+lastError: null
+});
+queuedExpenses.add(String(ex.id));
+recovered++;
+}
+if (recovered > 0) {
+SyncQueue.updateSyncBadge();
+}
+return recovered;
+} catch (_) {
+return 0;
+}
+},
+async rescueWithNewPin() {
+try {
+const all = await PosIDB.getAll('outbox');
+let touched = 0;
+for (const it of all) {
+if (!it) continue;
+if (it.status === 'failed' || it.permanent || (it.nextRetryAt && it.nextRetryAt > 0)) {
+it.permanent = false;
+it.nextRetryAt = 0;
+it.attempts = 0;
+it.status = 'pending';
+it.lastError = null;
+SyncQueue._attachActiveAuth(it, true);
+await PosIDB.put('outbox', it);
+touched++;
+}
+}
+if (touched > 0 || (await SyncQueue.getPendingItems()).length > 0) {
+SyncQueue.updateSyncBadge();
+if (navigator.onLine) SyncQueue.flush({ force: true });
+}
+return touched;
+} catch (_) {
+return 0;
 }
 },
 async resetRetry(refreshPin = false) {
@@ -2662,10 +2829,16 @@ const target = byId.get(key);
 if (!target) continue;
 byId.delete(key);
 if (r.status === 'success' || r.duplicate) {
+if (r.dataVersion !== undefined && r.dataVersion !== null && !Number.isNaN(Number(r.dataVersion))) {
+window._lastDataVersion = Math.max(Number(window._lastDataVersion || 0), Number(r.dataVersion));
+}
 await SyncQueue._markItemSuccess(target);
 } else {
 await SyncQueue._markItemFailure(target, r);
 }
+}
+if (batchRes.dataVersion !== undefined && batchRes.dataVersion !== null && !Number.isNaN(Number(batchRes.dataVersion))) {
+window._lastDataVersion = Math.max(Number(window._lastDataVersion || 0), Number(batchRes.dataVersion));
 }
 for (const leftover of byId.values()) {
 leftover.status = 'pending';
@@ -2702,6 +2875,9 @@ staleSafe: true
 }, { timeoutMs: 15000 });
 }
 if (res && (res.status === 'success' || res.duplicate)) {
+if (res.dataVersion !== undefined && res.dataVersion !== null && !Number.isNaN(Number(res.dataVersion))) {
+window._lastDataVersion = Math.max(Number(window._lastDataVersion || 0), Number(res.dataVersion));
+}
 await SyncQueue._markItemSuccess(item);
 } else {
 const failInfo = await SyncQueue._markItemFailure(item, res);
@@ -2843,6 +3019,7 @@ pengumumanList: [],
 pengeluaran: [],
 kruList: cachedKru,
 activeCrew: activeCrew,
+clearedTables: {},
 privileges: loadLocalPrivs(),
 openingFloatDefault: loadLocalFloat(),
 unavailableMenuIds: []
@@ -2895,6 +3072,7 @@ if (a) return JSON.parse(a);
 } catch(_) {}
 return parsed.activeCrew || DEFAULT_KRU_LIST[1];
 })(),
+clearedTables: (parsed.clearedTables && typeof parsed.clearedTables === 'object') ? parsed.clearedTables : {},
 privileges: Array.isArray(parsed.privileges) ? parsed.privileges : loadLocalPrivs(),
 openingFloatDefault: (parsed.openingFloatDefault !== undefined && !isNaN(Number(parsed.openingFloatDefault))) ? Number(parsed.openingFloatDefault) : loadLocalFloat(),
 unavailableMenuIds: Array.isArray(parsed.unavailableMenuIds) ? parsed.unavailableMenuIds : []
@@ -2943,7 +3121,20 @@ function _persistStateImmediate() {
 const nonArchiveOrders = Array.isArray(appState.orders) ? appState.orders.filter(o => o && o.source !== 'ARCHIVE') : [];
 try {
 if (PosIDB.db && nonArchiveOrders.length > 0) {
-PosIDB.putBulk('orders', nonArchiveOrders);
+if (!window._idbOrderSigMap) window._idbOrderSigMap = new Map();
+const dirtyOrders = [];
+for (let i = 0; i < nonArchiveOrders.length; i++) {
+const o = nonArchiveOrders[i];
+if (!o || !o.orderId) continue;
+const sig = `${o.lastModifiedAtMs || 0}|${o.status}|${o.paymentStatus}|${o.paymentMethod}|${o.settledAtMs || 0}|${o.isTableCleared ? 1 : 0}|${o.syncStatus}|${o.totalPrice}|${(o.items || []).map(it => it.done ? 1 : 0).join('')}`;
+if (window._idbOrderSigMap.get(o.orderId) !== sig) {
+dirtyOrders.push(o);
+window._idbOrderSigMap.set(o.orderId, sig);
+}
+}
+if (dirtyOrders.length > 0) {
+PosIDB.putBulk('orders', dirtyOrders);
+}
 }
 } catch (idbErr) {
 console.warn('Gagal menyimpan orders ke IndexedDB:', idbErr);
@@ -2986,10 +3177,38 @@ console.warn('Gagal menyimpan state ke localStorage:', innerErr);
 }
 }
 }
-function resetDemoData() {
+async function resetDemoData() {
+let pendingCnt = 0;
+try {
+const pend = await SyncQueue.getPendingItems();
+pendingCnt = Array.isArray(pend) ? pend.length : 0;
+} catch (_) {}
+const warnMsg = pendingCnt > 0
+? `PERHATIAN: Masih ada ${pendingCnt} transaksi offline di Outbox yang BELUM tersinkron ke Google Sheets!\n\nJika Anda lanjutkan, data lokal tersebut akan hilang permanen. Tetap hapus cache & tarik ulang?`
+: 'Hapus cache lokal browser dan tarik ulang seluruh data terbaru dari Google Sheets?';
+if (typeof KioskDialogEngine !== 'undefined' && typeof KioskDialogEngine.confirm === 'function') {
+const ok = await KioskDialogEngine.confirm({
+title: pendingCnt > 0 ? '⚠️ Ada Antrean Belum Tersinkron!' : 'Bersihkan Cache & Tarik Data?',
+message: warnMsg,
+confirmText: 'Ya, Bersihkan & Tarik Ulang',
+cancelText: 'Batal',
+tone: pendingCnt > 0 ? 'danger' : 'warning'
+});
+if (!ok) return;
+}
 localStorage.removeItem(STORAGE_KEY);
+if (PosIDB) {
 PosIDB.clear('orders');
 PosIDB.clear('outbox');
+PosIDB.clear('menu');
+PosIDB.clear('piutang_aktif');
+PosIDB.clear('piutang_arsip');
+PosIDB.clear('privileges');
+}
+window._lastDataVersion = 0;
+window._lastOrdersFingerprint = '';
+window._hasCompletedInitialFullFetch = false;
+window._idbOrderSigMap = new Map();
 appState = getInitialState();
 saveState();
 renderAll();
@@ -3069,7 +3288,7 @@ const isOpenTabTagged = rawNote.includes('[OPEN TAB]');
 const cleanNote = rawNote.replace('[OPEN TAB]', '').trim();
 let items = Array.isArray(o.items) && o.items.length ? o.items.map(it => ({
 id: it.id || '', name: String(it.name || 'Menu Pesanan'), qty: Math.max(1, Number(it.qty) || 1),
-price: Number(it.price) || 0, note: [it.options, it.note].filter(Boolean).join(' • ') || cleanNote,
+price: Number(it.price) || 0, options: it.options ? String(it.options) : '', note: it.note ? String(it.note) : '',
 done: !!it.done || o.status === 'SIAP SAJI' || o.status === 'SELESAI'
 })) : [];
 if (!items.length && typeof o.rincian === 'string' && o.rincian.trim() !== '') {
@@ -3082,7 +3301,7 @@ const baseName = fullName.replace(/\s*\(.*\)$/, '').trim().toLowerCase();
 const foundMenu = MENU_CATALOG.find(m => String(m.name).toLowerCase() === baseName);
 return {
 name: fullName, qty, price: foundMenu ? Number(foundMenu.price) : 0,
-note: cleanNote, done: o.status === 'SIAP SAJI' || o.status === 'SELESAI'
+options: '', note: cleanNote, done: o.status === 'SIAP SAJI' || o.status === 'SELESAI'
 };
 });
 }
@@ -3137,7 +3356,9 @@ if (!Array.isArray(list)) return '0';
 return list.length + '|' + list.map(k => [k.order_id, k.total_tagihan, k.status_bayar, k.syncStatus || ''].join(':')).join(';');
 }
 function appendStaffPinQuery(url) {
-const pin = String((typeof currentStaffPin !== 'undefined' && currentStaffPin) || (appState && appState.activeCrew && appState.activeCrew.pin) || '').trim();
+const explicitPin = String(typeof currentStaffPin !== 'undefined' ? currentStaffPin : '').trim();
+const crewPin = String((appState && appState.activeCrew && appState.activeCrew.pin) || '').trim();
+const pin = explicitPin || (lastServerRequireGetPin === true ? crewPin : '');
 if (!pin || /[?&](staff_pin|pin)=/i.test(url)) return url;
 return `${url}${url.includes('?') ? '&' : '?'}staff_pin=${encodeURIComponent(pin)}`;
 }
@@ -3222,10 +3443,9 @@ if (!targetUrl || targetUrl.includes("TEMPEL_URL")) return;
 if (isFetchingOrders) return;
 isFetchingOrders = true;
 try {
-const nowFetchMs = Date.now();
-const needFullMenu = forceFull || !Array.isArray(MENU_CATALOG) || MENU_CATALOG.length === 0 || (nowFetchMs - (window._lastFullFetchMs || 0)) > 60000;
-if (needFullMenu) window._lastFullFetchMs = nowFetchMs;
 const curDataVer = Number(window._lastDataVersion || 0);
+const hasInitialFull = Boolean(window._hasCompletedInitialFullFetch || window._lastFullFetchMs || curDataVer > 0);
+const needFullMenu = forceFull || !Array.isArray(MENU_CATALOG) || MENU_CATALOG.length === 0 || !hasInitialFull;
 const rawFetchUrl = needFullMenu
 ? (targetUrl.includes('?') ? `${targetUrl}&full=1&t=${Date.now()}` : `${targetUrl}?full=1&t=${Date.now()}`)
 : (targetUrl.includes('?') ? `${targetUrl}&fast=1&sinceVer=${encodeURIComponent(curDataVer)}` : `${targetUrl}?fast=1&sinceVer=${encodeURIComponent(curDataVer)}`);
@@ -3239,6 +3459,11 @@ throw new Error(`HTTP ${response.status} (${response.statusText || 'Gagal memuat
 }
 const result = await response.json();
 if (result.status === "success") {
+if (needFullMenu) {
+window._hasCompletedInitialFullFetch = true;
+window._lastFullFetchMs = Date.now();
+}
+let didDataChange = Boolean(showNotification || forceFull);
 SyncQueue.networkOnline = true;
 if (result.version) lastServerApiVersion = String(result.version);
 if (typeof result.requireGetPin === 'boolean') lastServerRequireGetPin = result.requireGetPin;
@@ -3313,7 +3538,6 @@ didDataChange = true;
 }
 try { localStorage.setItem('CAPTAIN_OPENING_FLOAT_DEFAULT', String(nextFloat)); } catch (e) {}
 }
-let didDataChange = Boolean(showNotification || forceFull);
 if (Array.isArray(result.orders)) {
 const serverOrders = result.orders.map(o => mapServerOrderToLocal(o, 'SHEETS'));
 const existingIds = new Set(appState.orders.map(o => o.orderId));
@@ -3573,15 +3797,21 @@ sessionStorage.setItem('CAPTAIN_STAFF_PIN', currentStaffPin);
 } catch (_) {}
 if (typeof updateStaffPinStatusDisplay === 'function') updateStaffPinStatusDisplay();
 window._pinAuthPromptedOnce = false;
-fetchOrdersFromSheets(true, true);
+if (typeof SyncQueue !== 'undefined' && typeof SyncQueue.rescueWithNewPin === 'function') {
+SyncQueue.rescueWithNewPin();
 }
-} catch (_) {}
+fetchOrdersFromSheets(true, true);
+} else {
+window._pinAuthPromptedOnce = false;
+}
+} catch (_) { window._pinAuthPromptedOnce = false; }
 }, 0);
+} else if (showNotification) {
+window._pinAuthPromptedOnce = false;
 }
 }
 } catch (error) {
 console.warn("Gagal terhubung ke Google Sheets:", error);
-window._lastFullFetchMs = 0; 
 SyncQueue.networkOnline = navigator.onLine;
 SyncQueue.updateSyncBadge();
 if (showNotification) {
@@ -3631,7 +3861,7 @@ const activeStaff = appState.activeCrew || { nama: 'Kasir', pin: '1234', peran: 
 payload.staff = payload.staff || activeStaff.nama;
 payload.staff_pin = payload.staff_pin || activeStaff.pin || currentStaffPin;
 payload.actor = payload.actor || activeStaff.nama;
-const orderId = payload.orderId || payload.order_id || '';
+const orderId = payload.orderId || payload.order_id || payload.parentOrderId || '';
 await SyncQueue.enqueue(payload.action, payload, orderId);
 return { status: 'queued', orderId };
 }
@@ -3799,6 +4029,9 @@ sessionStorage.setItem('CAPTAIN_STAFF_PIN', expectedPin);
 saveState();
 updateCrewPillUI();
 updateStaffPinStatusDisplay();
+if (typeof SyncQueue !== 'undefined' && typeof SyncQueue.rescueWithNewPin === 'function') {
+SyncQueue.rescueWithNewPin();
+}
 const roleBadgeEl = document.getElementById('settingsCurrentRoleBadge');
 if (roleBadgeEl) roleBadgeEl.textContent = `${crewSwitchTarget.nama} (${crewSwitchTarget.peran})`;
 const expStaffInput = document.getElementById('inputExpenseStaff');
@@ -3853,6 +4086,9 @@ const urlTail = String(SCRIPT_URL || '').slice(-10) || '-';
 const batchState = SyncQueue._batchUnsupported ? 'Single' : 'Batch';
 const verLabel = APP_BUILD_CHANNEL === 'canary' ? `${CLIENT_APP_VERSION}-CANARY` : CLIENT_APP_VERSION;
 engineEl.textContent = `${verLabel} (${batchState}) • GAS v${lastServerApiVersion} • ...${urlTail}`;
+}
+if (typeof SyncQueue !== 'undefined' && typeof SyncQueue.recoverPendingFromAppState === 'function') {
+await SyncQueue.recoverPendingFromAppState();
 }
 const pending = await SyncQueue.getPendingItems();
 countEl.textContent = `${pending.length} Transaksi`;
@@ -4013,6 +4249,9 @@ osc.stop(now + 0.07);
 } else if (type === 'overdue') {
 playTone(440, 'sawtooth', 0.00, 0.18, 0.09);
 playTone(330, 'sawtooth', 0.16, 0.24, 0.09);
+} else if (type === 'error') {
+playTone(220, 'triangle', 0.00, 0.14, 0.12);
+playTone(170, 'triangle', 0.12, 0.18, 0.12);
 }
 } catch (e) {}
 }
@@ -4102,26 +4341,30 @@ this.stop(true);
 }
 },
 updateBannerUI() {
-const banner = document.getElementById('kdsOverdueAlarmBanner');
-if (!banner) return;
+const targets = [
+document.getElementById('kdsOverdueAlarmBanner'),
+document.getElementById('kasirOverdueAlarmBanner')
+].filter(Boolean);
+targets.forEach(banner => {
 if (this.isRinging) {
 banner.className = 'p-3.5 mb-4 rounded-2xl bg-rose-50 border-2 border-rose-400 text-rose-900 flex flex-wrap items-center justify-between gap-3 shadow-md animate-pulse';
 banner.innerHTML = `
-            <div class="flex items-center gap-2.5">
-              <span class="text-2xl">⚠️</span>
-              <div>
-                <div class="font-bold text-xs sm:text-sm">Alarm Overdue (>10m) Aktif: ${escapeHtml(this.activeLocation)} (#${escapeHtml(this.activeOrderId)})</div>
-                <div class="text-[11px] text-rose-700">Audio bell berulang terus menyala (maks 1 menit) hingga pesanan ditandai siap saji atau diheningkan.</div>
+              <div class="flex items-center gap-2.5">
+                <span class="text-2xl">⚠️</span>
+                <div>
+                  <div class="font-bold text-xs sm:text-sm">Alarm Overdue (>10m) Aktif: ${escapeHtml(this.activeLocation)} (#${escapeHtml(this.activeOrderId)})</div>
+                  <div class="text-[11px] text-rose-700">Audio bell berulang terus menyala (maks 1 menit) hingga pesanan ditandai siap saji atau diheningkan.</div>
+                </div>
               </div>
-            </div>
-            <button type="button" onclick="OverdueAlarmEngine.dismiss('${escapeHtml(this.activeOrderId)}')" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md transition active:scale-95 flex items-center gap-1.5 cursor-pointer">
-              <span>🔕</span> <span>Heningkan Bell Sekarang</span>
-            </button>
-          `;
+              <button type="button" onclick="OverdueAlarmEngine.dismiss('${escapeHtml(this.activeOrderId)}')" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs shadow-md transition active:scale-95 flex items-center gap-1.5 cursor-pointer">
+                <span>🔕</span> <span>Heningkan Bell Sekarang</span>
+              </button>
+            `;
 } else {
 banner.className = 'hidden';
 banner.innerHTML = '';
 }
+});
 }
 };
 function formatRupiah(num) {
@@ -4155,9 +4398,12 @@ const container = document.getElementById('toastContainer');
 if (!container) return;
 const toast = document.createElement('div');
 let bgClass = 'bg-captain-navy text-white border-slate-700';
-if (theme === 'pink') bgClass = 'bg-captain-pink text-white border-pink-400';
-if (theme === 'cyan') bgClass = 'bg-captain-navy text-captain-cyan border-cyan-400';
-if (theme === 'emerald') bgClass = 'bg-emerald-600 text-white border-emerald-400';
+if (theme === 'pink' || theme === 'rose') bgClass = 'bg-captain-pink text-white border-pink-400';
+else if (theme === 'cyan') bgClass = 'bg-captain-navy text-captain-cyan border-cyan-400';
+else if (theme === 'emerald') bgClass = 'bg-emerald-600 text-white border-emerald-400';
+else if (theme === 'amber') bgClass = 'bg-amber-500 text-amber-950 border-amber-300';
+else if (theme === 'blue') bgClass = 'bg-blue-600 text-white border-blue-400';
+else if (theme === 'slate') bgClass = 'bg-slate-700 text-white border-slate-500';
 toast.className = `pointer-events-auto px-4 py-3 rounded-2xl border shadow-lg text-xs font-bold flex items-center justify-between gap-3 transition-all duration-300 ${bgClass}`;
 toast.innerHTML = `<span>${message}</span>`;
 container.appendChild(toast);
@@ -4177,40 +4423,21 @@ if (document.exitFullscreen) document.exitFullscreen();
 }
 }
 function switchRole(role) {
-currentRole = role;
+currentRole = (role === 'barista' || role === 'radar') ? role : 'kasir';
 const viewKasir = document.getElementById('viewKasir');
+const viewRadar = document.getElementById('viewRadar');
 const viewBarista = document.getElementById('viewBarista');
-const btnKasir = document.getElementById('btnRoleKasir');
-const btnBarista = document.getElementById('btnRoleBarista');
-const metricsBar = document.getElementById('cashierHeaderMetrics');
-const cashierActions = document.getElementById('cashierHeaderActions');
 const pillNavKasir = document.getElementById('pillNavKasir');
+const pillNavRadar = document.getElementById('pillNavRadar');
 const pillNavBarista = document.getElementById('pillNavBarista');
-if (role === 'kasir') {
-viewKasir.classList.remove('hidden');
-viewBarista.classList.add('hidden');
-if (pillNavKasir) pillNavKasir.className = 'px-4 py-1.5 rounded-full font-semibold text-xs transition-all bg-blue-600 text-white shadow-sm flex items-center gap-1.5';
-if (pillNavBarista) pillNavBarista.className = 'px-4 py-1.5 rounded-full font-medium text-xs transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5';
-if (metricsBar) {
-metricsBar.classList.remove('hidden');
-metricsBar.classList.add('lg:flex');
-}
-if (cashierActions) cashierActions.classList.remove('hidden');
-if (btnKasir) btnKasir.className = 'flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-heading font-bold text-sm uppercase tracking-wider transition-all bg-captain-navy text-white shadow-xs';
-if (btnBarista) btnBarista.className = 'flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-heading font-bold text-sm uppercase tracking-wider transition-all text-slate-600 hover:text-captain-navy';
-} else {
-viewKasir.classList.add('hidden');
-viewBarista.classList.remove('hidden');
-if (pillNavBarista) pillNavBarista.className = 'px-4 py-1.5 rounded-full font-semibold text-xs transition-all bg-blue-600 text-white shadow-sm flex items-center gap-1.5';
-if (pillNavKasir) pillNavKasir.className = 'px-4 py-1.5 rounded-full font-medium text-xs transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5';
-if (metricsBar) {
-metricsBar.classList.remove('lg:flex');
-metricsBar.classList.add('hidden');
-}
-if (cashierActions) cashierActions.classList.add('hidden');
-if (btnBarista) btnBarista.className = 'flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-heading font-bold text-sm uppercase tracking-wider transition-all bg-captain-navy text-captain-cyan shadow-xs';
-if (btnKasir) btnKasir.className = 'flex items-center gap-1.5 px-3.5 py-2 rounded-xl font-heading font-bold text-sm uppercase tracking-wider transition-all text-slate-600 hover:text-captain-navy';
-}
+const activePillCls = 'px-3 sm:px-4 py-1.5 rounded-full font-semibold text-xs transition-all bg-blue-600 text-white shadow-sm flex items-center gap-1.5 whitespace-nowrap';
+const idlePillCls = 'px-3 sm:px-4 py-1.5 rounded-full font-medium text-xs transition-all text-slate-600 hover:text-slate-900 flex items-center gap-1.5 whitespace-nowrap';
+if (viewKasir) viewKasir.classList.toggle('hidden', currentRole !== 'kasir');
+if (viewRadar) viewRadar.classList.toggle('hidden', currentRole !== 'radar');
+if (viewBarista) viewBarista.classList.toggle('hidden', currentRole !== 'barista');
+if (pillNavKasir) pillNavKasir.className = currentRole === 'kasir' ? activePillCls : idlePillCls;
+if (pillNavRadar) pillNavRadar.className = currentRole === 'radar' ? activePillCls : idlePillCls;
+if (pillNavBarista) pillNavBarista.className = currentRole === 'barista' ? activePillCls : idlePillCls;
 renderAll();
 }
 function upsertLocalPiutangFromOrder(order) {
@@ -4288,9 +4515,19 @@ metodeBayar: auth,
 settledAtMs: order.settledAtMs || 0
 });
 }
-function cancelOrder(orderId) {
+async function cancelOrder(orderId) {
 const order = appState.orders.find(o => o.orderId === orderId);
 if (!order) return;
+if (typeof KioskDialogEngine !== 'undefined' && typeof KioskDialogEngine.confirm === 'function') {
+const ok = await KioskDialogEngine.confirm({
+title: 'Batalkan Pesanan Web?',
+message: `Yakin membatalkan pesanan #${orderId} (${order.customerName || 'Tamu'} • ${order.location || '-'} • ${formatRupiah(order.totalPrice)})?`,
+confirmText: 'Ya, Batalkan',
+cancelText: 'Kembali',
+tone: 'danger'
+});
+if (!ok) return;
+}
 order.status = 'BATAL';
 order.paymentStatus = 'BATAL';
 order.syncStatus = 'pending';
@@ -4313,13 +4550,14 @@ showToast(`Tiket #${orderId} sudah berstatus BATAL / VOID.`, "pink");
 return;
 }
 const activeCrew = appState.activeCrew || { nama: 'Kasir', peran: 'Kasir', pin: '1234' };
-const isSupervisor = String(activeCrew.peran || '').toLowerCase().includes('supervisor');
+const roleLower = String(activeCrew.peran || '').toLowerCase();
+const isSupervisor = roleLower.includes('supervisor') || roleLower.includes('owner') || roleLower.includes('manager');
 let trimmedReason = 'Pembatalan oleh kasir/manajer';
 let voidPin = '';
 if (isSupervisor) {
 const confirmed = await KioskDialogEngine.confirm({
 title: 'Direct Void — Supervisor Aktif',
-message: `Batalkan pesanan #${orderId} (${order.customerName} - ${formatRupiah(order.totalPrice)})?\n\nPetugas: ${activeCrew.nama} (Supervisor)`,
+message: `Batalkan pesanan #${orderId} (${order.customerName} - ${formatRupiah(order.totalPrice)})?\n\nPetugas: ${activeCrew.nama} (${activeCrew.peran || 'Supervisor'})`,
 confirmText: 'Ya, Void Pesanan',
 cancelText: 'Batal',
 tone: 'danger'
@@ -4344,10 +4582,13 @@ return;
 }
 const enteredPin = String(authRes.pin).trim();
 const kruSource = (appState.kruList && appState.kruList.length > 0) ? appState.kruList : DEFAULT_KRU_LIST;
-const supervisors = kruSource.filter(k => String(k.peran || '').toLowerCase().includes('supervisor'));
-const pinMatched = supervisors.length === 0 || supervisors.some(s => String(s.pin).trim() === enteredPin);
+const supervisors = kruSource.filter(k => {
+const r = String(k.peran || '').toLowerCase();
+return r.includes('supervisor') || r.includes('owner') || r.includes('manager');
+});
+const pinMatched = supervisors.some(s => String(s.pin).trim() === enteredPin);
 if (!pinMatched) {
-showToast('❌ PIN Supervisor salah. Void ditolak.', 'pink');
+showToast('❌ PIN Supervisor salah atau akun Supervisor belum terdaftar. Void ditolak.', 'pink');
 return;
 }
 voidPin = enteredPin;
@@ -4648,7 +4889,7 @@ paymentMethod: method,
 paymentStatus: 'LUNAS',
 note: remainingDebt > 0 ? `Sisa Kasbon: ${formatRupiah(remainingDebt)} (${remainingRecords.length} nota)` : 'LUNAS BERSIH (Rp 0)'
 };
-ThermalPrinterEngine.autoPrintCashier(debtReceipt, { force: true });
+ThermalPrinterEngine.autoPrintCashier(debtReceipt);
 if (method === 'Tunai') {
 ThermalPrinterEngine.autoOpenCashDrawer();
 }
@@ -4764,7 +5005,7 @@ paymentMethod: method,
 paymentStatus: 'LUNAS',
 note: finalRemainingDebt > 0 ? `Sisa Kasbon: ${formatRupiah(finalRemainingDebt)}` : 'LUNAS BERSIH (Rp 0)'
 };
-ThermalPrinterEngine.autoPrintCashier(debtReceipt, { force: true });
+ThermalPrinterEngine.autoPrintCashier(debtReceipt);
 if (method === 'Tunai') {
 ThermalPrinterEngine.autoOpenCashDrawer();
 }
@@ -5052,15 +5293,26 @@ el.textContent = 'Kurang ' + formatRupiah(Math.abs(change));
 el.className = 'font-mono font-extrabold text-base text-rose-500';
 }
 }
-function finalizeOpenTabCheckout(method) {
+async function finalizeOpenTabCheckout(method) {
 if (!activeCheckoutLocation) return;
 const nowSettleMs = Date.now();
 const activeCrew = typeof getActiveStaffInfo === 'function' ? getActiveStaffInfo() : (appState.activeCrew || { nama: 'Kasir' });
+const cashReceivedRaw = Number(document.getElementById('checkoutCashInput')?.value) || 0;
 if (checkoutSplitMode === 'item') {
 const { grandTotal, totalSelectedQty, perOrderSplits } = computeCheckoutSplitSummary();
 if (totalSelectedQty <= 0 || perOrderSplits.length === 0) {
 showToast('Pilih minimal 1 item untuk di-split/bayar', 'pink');
 return;
+}
+if (method === 'Tunai' && cashReceivedRaw > 0 && cashReceivedRaw < grandTotal && typeof KioskDialogEngine !== 'undefined') {
+const okShort = await KioskDialogEngine.confirm({
+title: 'Uang Tunai Kurang',
+message: `Nominal uang diterima (${formatRupiah(cashReceivedRaw)}) kurang dari total tagihan (${formatRupiah(grandTotal)}).\n\nTetap proses pelunasan Tunai?`,
+confirmText: 'Tetap Proses',
+cancelText: 'Periksa Nominal',
+tone: 'warning'
+});
+if (!okShort) return;
 }
 const splitPayer = (document.getElementById('checkoutSplitCustomerName')?.value || '').trim();
 const consolidatedItems = [];
@@ -5135,10 +5387,12 @@ location: activeCheckoutLocation,
 customerName: uniquePaidGuests || 'Tamu',
 items: consolidatedItems,
 totalPrice: grandTotal,
+cashGiven: method === 'Tunai' ? (cashReceivedRaw || grandTotal) : 0,
+cashChange: method === 'Tunai' && cashReceivedRaw > grandTotal ? (cashReceivedRaw - grandTotal) : 0,
 paymentMethod: method,
 paymentStatus: 'LUNAS'
 };
-ThermalPrinterEngine.autoPrintCashier(consolidatedOrder, { force: true });
+ThermalPrinterEngine.autoPrintCashier(consolidatedOrder);
 if (method === 'Tunai') ThermalPrinterEngine.autoOpenCashDrawer();
 }
 return;
@@ -5149,6 +5403,16 @@ showToast('Pilih minimal 1 tiket', 'pink');
 return;
 }
 const totalBill = tabOrders.reduce((acc, o) => acc + (Number(o.totalPrice) || 0), 0);
+if (method === 'Tunai' && cashReceivedRaw > 0 && cashReceivedRaw < totalBill && typeof KioskDialogEngine !== 'undefined') {
+const okShort = await KioskDialogEngine.confirm({
+title: 'Uang Tunai Kurang',
+message: `Nominal uang diterima (${formatRupiah(cashReceivedRaw)}) kurang dari total tagihan (${formatRupiah(totalBill)}).\n\nTetap proses pelunasan Tunai?`,
+confirmText: 'Tetap Proses',
+cancelText: 'Periksa Nominal',
+tone: 'warning'
+});
+if (!okShort) return;
+}
 tabOrders.forEach(o => {
 o.paymentStatus = (method === 'Kasbon') ? 'KASBON' : 'LUNAS';
 o.paymentMethod = method;
@@ -5157,6 +5421,7 @@ o.lastModifiedAtMs = nowSettleMs;
 if (method !== 'Kasbon') {
 o.settledAtMs = nowSettleMs;
 } else {
+o.settledAtMs = 0;
 upsertLocalPiutangFromOrder(o);
 }
 const targetProductionStatus = (o.status === 'SIAP SAJI') ? 'SELESAI' : o.status;
@@ -5166,7 +5431,7 @@ action: 'UPDATE_STATUS',
 orderId: o.orderId,
 newStatus: targetProductionStatus,
 metodeBayar: method,
-settledAtMs: nowSettleMs
+settledAtMs: (method === 'Kasbon') ? 0 : nowSettleMs
 });
 });
 showToast(`${activeCheckoutLocation}: ${tabOrders.length} tiket (${formatRupiah(totalBill)}) • ${method}`, 'emerald');
@@ -5195,10 +5460,12 @@ location: activeCheckoutLocation,
 customerName: uniquePaidGuests || 'Tamu',
 items: consolidatedItems,
 totalPrice: totalBill,
+cashGiven: method === 'Tunai' ? (cashReceivedRaw || totalBill) : 0,
+cashChange: method === 'Tunai' && cashReceivedRaw > totalBill ? (cashReceivedRaw - totalBill) : 0,
 paymentMethod: method,
 paymentStatus: 'LUNAS'
 };
-ThermalPrinterEngine.autoPrintCashier(consolidatedOrder, { force: true });
+ThermalPrinterEngine.autoPrintCashier(consolidatedOrder);
 if (method === 'Tunai') {
 ThermalPrinterEngine.autoOpenCashDrawer();
 }
@@ -5207,9 +5474,12 @@ ThermalPrinterEngine.autoOpenCashDrawer();
 function openPosModal(prefillLocation = null, prefillCustomer = null) {
 posState.selectedCategory = 'Semua';
 posState.cart = [];
+posState.cashGiven = 0;
 posState.billyardDiscountEnabled = true;
 posState.stockManagerMode = false;
 posState.cartExpanded = Boolean(document.getElementById('modalPos')?.classList.contains('is-minimized'));
+const cashGivenEl = document.getElementById('posCashGivenInput');
+if (cashGivenEl) cashGivenEl.value = '';
 const stockBtn = document.getElementById('btnToggleStockManager');
 if (stockBtn) stockBtn.className = 'px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition active:scale-95 flex items-center gap-1 shrink-0';
 const stockLbl = document.getElementById('lblToggleStockManager');
@@ -5218,7 +5488,8 @@ posState.dismissedOccupiedLoc = null;
 if (prefillLocation) {
 posState.selectedLocation = prefillLocation;
 posState.customerName = prefillCustomer || '';
-posState.paymentMethod = 'Open Tab';
+const hasExistingTab = (appState.orders || []).some(o => o.location === prefillLocation && o.paymentStatus === 'OPEN TAB' && o.status !== 'BATAL');
+posState.paymentMethod = hasExistingTab ? 'Open Tab' : null;
 } else {
 posState.selectedLocation = null;
 posState.customerName = '';
@@ -5529,13 +5800,18 @@ posState.billyardDiscountEnabled = true;
 renderPosCustomerMemory(name);
 renderPosCart();
 }
+let _posCustInputTimer = null;
 function onPosCustomerNameInput(val) {
 posState.customerName = val;
 if (findMatchingPrivilege(val)) {
 posState.billyardDiscountEnabled = true;
 }
+if (_posCustInputTimer) clearTimeout(_posCustInputTimer);
+_posCustInputTimer = setTimeout(() => {
+_posCustInputTimer = null;
 renderPosCustomerMemory(val);
 renderPosCart();
+}, 120);
 }
 function selectPosPayment(method) {
 posState.paymentMethod = method;
@@ -5629,7 +5905,6 @@ posState.cashGiven = Math.max(0, Number(amount) || 0);
 const input = document.getElementById('posCashGivenInput');
 if (input) input.value = posState.cashGiven || '';
 calculatePosChange();
-updatePosMenuCardHighlights();
 }
 function updatePosMenuCardHighlights() {
 if (posState.stockManagerMode) return;
@@ -5669,6 +5944,40 @@ changeText.innerHTML = `Kembalian: <strong id="posChangeAmount" class="text-emer
 changeText.innerHTML = `Kurang: <strong id="posChangeAmount" class="text-rose-600 text-sm font-extrabold">${formatRupiah(Math.abs(diff))}</strong>`;
 }
 }
+function parseOptionUpcharge(optVal) {
+const m = String(optVal || '').match(/\+(\d+)/);
+return m ? (Number(m[1]) || 0) : 0;
+}
+function recomputeCartItemPrice(cartItem) {
+if (!cartItem) return;
+const base = Number(cartItem.basePrice !== undefined ? cartItem.basePrice : cartItem.price) || 0;
+const sel = cartItem.selectedOptions || {};
+let extra = 0;
+Object.keys(sel).forEach(k => {
+extra += parseOptionUpcharge(sel[k]);
+});
+cartItem.price = base + extra;
+}
+function formatCartItemOptionsStr(cartItem) {
+if (!cartItem || !cartItem.selectedOptions) return '';
+return Object.keys(cartItem.selectedOptions)
+.filter(k => cartItem.selectedOptions[k])
+.map(k => `${k}: ${cartItem.selectedOptions[k]}`)
+.join(', ');
+}
+function selectCartItemOption(index, optGroup, optVal) {
+const item = posState.cart[index];
+if (!item) return;
+if (!item.selectedOptions) item.selectedOptions = {};
+if (item.selectedOptions[optGroup] === optVal) {
+delete item.selectedOptions[optGroup];
+} else {
+item.selectedOptions[optGroup] = optVal;
+}
+recomputeCartItemPrice(item);
+if (typeof triggerHaptic === 'function') triggerHaptic(10);
+renderPosCart();
+}
 function addMenuToPosCart(menuId) {
 const item = MENU_CATALOG.find(m => String(m.id) === String(menuId));
 if (!item) return;
@@ -5676,15 +5985,19 @@ if (item.is_available === false) {
 showToast(`⚠️ Menu "${item.name}" sedang ditandai HABIS.`, 'pink');
 return;
 }
-const existing = posState.cart.find(c => String(c.id) === String(menuId));
+const existing = posState.cart.find(c => String(c.id) === String(menuId) && (!c.selectedOptions || Object.keys(c.selectedOptions).length === 0));
 if (existing) {
 existing.qty += 1;
 } else {
+const baseP = Number(item.price) || 0;
 posState.cart.push({
 id: item.id,
 name: item.name,
-price: Number(item.price) || 0,
+basePrice: baseP,
+price: baseP,
 qty: 1,
+availableOptions: (item.options && typeof item.options === 'object') ? item.options : {},
+selectedOptions: {},
 temp: '',
 sugar: '',
 addons: [],
@@ -5841,13 +6154,16 @@ renderPosCart();
 function togglePosStockManagerMode() {
 posState.stockManagerMode = !posState.stockManagerMode;
 const stockBtn = document.getElementById('btnToggleStockManager');
+const stockLbl = document.getElementById('lblToggleStockManager');
 if (stockBtn) {
 if (posState.stockManagerMode) {
 stockBtn.className = 'px-2.5 py-1.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-extrabold text-xs transition active:scale-95 flex items-center gap-1 shrink-0 shadow-sm';
-stockBtn.textContent = '✓ Selesai Stok';
+if (stockLbl) stockLbl.textContent = 'Selesai Stok';
+else stockBtn.textContent = '✓ Selesai Stok';
 } else {
 stockBtn.className = 'px-2.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs transition active:scale-95 flex items-center gap-1 shrink-0';
-stockBtn.textContent = '📦 Kelola Stok';
+if (stockLbl) stockLbl.textContent = 'Kelola Stok';
+else stockBtn.textContent = '📦 Kelola Stok';
 }
 }
 renderPosModalContent();
@@ -5898,10 +6214,12 @@ grid.innerHTML = `<div class="col-span-full py-8 text-center text-xs font-mono t
 }
 return;
 }
-const baseCategories = ['⭐ Favorit', 'Semua', '☕ Kopi', '🍵 Non-Kopi', '🍟 Makanan', '🍹 Refresher'];
+const KNOWN_RAW_SLUGS = new Set(['bc', 'coffee', 'latte', 'squash', 'chef', 'hangout', 'indomie', 'manis', 'tahu', 'tambahan', 'minuman', 'makanan', 'snack', 'non-coffee']);
+const baseCategories = ['⭐ Favorit', 'Semua', '☕ Kopi', '🍵 Non-Kopi', '🍹 Refresher', '🍟 Makanan & Snack'];
 const sheetCategories = Array.from(new Set(MENU_CATALOG.map(m => m.category).filter(Boolean)));
 sheetCategories.forEach(cat => {
-if (!baseCategories.some(b => b.toLowerCase().includes(cat.toLowerCase()))) {
+const catLow = String(cat).trim().toLowerCase();
+if (!KNOWN_RAW_SLUGS.has(catLow) && !baseCategories.some(b => b.toLowerCase().includes(catLow))) {
 baseCategories.push(cat);
 }
 });
@@ -5937,25 +6255,43 @@ if (filteredMenu.length === 0) {
 filteredMenu = (isStockMode ? MENU_CATALOG : MENU_CATALOG.filter(m => m.is_available !== false)).slice(0, 8);
 }
 } else if (posState.selectedCategory === '☕ Kopi') {
-filteredMenu = filteredMenu.filter(m => /kopi|coffee|pour over|americano|espresso|latte|cappuccino/i.test(m.name) || /kopi|coffee|bc/i.test(m.category || ''));
+filteredMenu = filteredMenu.filter(m => {
+const catL = String(m.category || '').toLowerCase();
+const nameL = String(m.name || '').toLowerCase();
+if (catL === 'bc' || catL === 'coffee' || catL === 'kopi') return true;
+if (catL === 'latte' || catL === 'non-coffee' || catL === 'squash') return false;
+return /kopi|coffee|pour over|americano|espresso|cappuc|mochacino|dirty latte|magic latte/i.test(nameL);
+});
 } else if (posState.selectedCategory === '🍵 Non-Kopi') {
-filteredMenu = filteredMenu.filter(m => /tea|matcha|chocolate|cokelat|red velvet|taro|susu/i.test(m.name) || /non-kopi|tea|milk/i.test(m.category || ''));
-} else if (posState.selectedCategory === '🍟 Makanan') {
-filteredMenu = filteredMenu.filter(m => m.mainTab === 'makanan' || /makanan|snack|camilan|fries|cireng|toast|roti|croissant|mie|nasi/i.test(m.name) || /makanan|snack/i.test(m.category || ''));
+filteredMenu = filteredMenu.filter(m => {
+const catL = String(m.category || '').toLowerCase();
+const nameL = String(m.name || '').toLowerCase();
+return catL === 'latte' || catL === 'non-coffee' || catL === 'non-kopi' || /tea|matcha|chocolate|cokelat|red velvet|taro|strawberry latte|susu/i.test(nameL);
+});
 } else if (posState.selectedCategory === '🍹 Refresher') {
-filteredMenu = filteredMenu.filter(m => /refresher|mocktail|lemon|soda|berry|mojito|squash/i.test(m.name) || /refresher|mocktail/i.test(m.category || ''));
+filteredMenu = filteredMenu.filter(m => {
+const catL = String(m.category || '').toLowerCase();
+const nameL = String(m.name || '').toLowerCase();
+return catL === 'squash' || catL === 'refresher' || catL === 'mocktail' || /refresher|mocktail|lemon|soda|berry|mojito|squash/i.test(nameL);
+});
+} else if (posState.selectedCategory === '🍟 Makanan & Snack') {
+filteredMenu = filteredMenu.filter(m => {
+const catL = String(m.category || '').toLowerCase();
+return m.mainTab === 'makanan' || ['chef', 'hangout', 'indomie', 'manis', 'tahu', 'tambahan', 'makanan', 'snack'].includes(catL) || /makanan|snack|camilan|fries|cireng|toast|roti|croissant|mie|nasi|tahu/i.test(m.name || '');
+});
 } else if (posState.selectedCategory !== 'Semua') {
 filteredMenu = filteredMenu.filter(m => m.category === posState.selectedCategory);
 }
 if (grid) {
 if (filteredMenu.length === 0) {
 const rawQ = (posState.searchQuery || '').trim();
+const safeQAttr = rawQ.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
 grid.innerHTML = `
             <div class="col-span-full py-10 px-4 text-center text-white/90">
               <div class="w-12 h-12 mx-auto rounded-2xl bg-white/10 text-white flex items-center justify-center text-2xl mb-2">🔍</div>
               <p class="font-bold text-xs sm:text-sm">Tidak ada menu "${escapeHtml(rawQ)}" di katalog.</p>
               <p class="text-[11px] text-blue-100 mt-1">Ingin menambahkan item ini secara manual dengan harga bebas?</p>
-              <button type="button" onclick="openCustomItemModal('${escapeHtml(rawQ)}')" class="mt-3.5 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-bold text-xs shadow-md transition active:scale-95 inline-flex items-center gap-1.5">
+              <button type="button" onclick="openCustomItemModal('${safeQAttr}')" class="mt-3.5 px-4 py-2.5 rounded-xl bg-amber-400 hover:bg-amber-300 text-amber-950 font-bold text-xs shadow-md transition active:scale-95 inline-flex items-center gap-1.5">
                 <span>➕</span> <span>Tambah "${escapeHtml(rawQ || 'Menu Bebas')}" (Ketik Harga)</span>
               </button>
             </div>
@@ -6032,8 +6368,9 @@ return `
 }).join('');
 if (posState.searchQuery && posState.searchQuery.trim()) {
 const rawQ = posState.searchQuery.trim();
+const safeQAttr = rawQ.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
 cardsHtml += `
-              <button type="button" onclick="openCustomItemModal('${escapeHtml(rawQ)}')" class="pos-menu-card p-3 text-left flex flex-col justify-between rounded-xl bg-blue-700/60 hover:bg-blue-700 border-2 border-dashed border-amber-300/80 transition-all active:scale-98 group shadow-xs">
+              <button type="button" onclick="openCustomItemModal('${safeQAttr}')" class="pos-menu-card p-3 text-left flex flex-col justify-between rounded-xl bg-blue-700/60 hover:bg-blue-700 border-2 border-dashed border-amber-300/80 transition-all active:scale-98 group shadow-xs">
                 <div>
                   <div class="flex items-center justify-between gap-1 mb-1">
                     <span class="text-[10px] font-bold text-amber-300 uppercase tracking-tight truncate">Manual / Khusus</span>
@@ -6118,6 +6455,17 @@ return;
 container.innerHTML = posState.cart.map((item, idx) => {
 const hasNote = Boolean(item.note && String(item.note).trim().length > 0);
 const showNoteBox = Boolean(item._showNote || hasNote);
+const optGroups = (item.availableOptions && typeof item.availableOptions === 'object') ? Object.keys(item.availableOptions).filter(g => Array.isArray(item.availableOptions[g]) && item.availableOptions[g].length > 0) : [];
+const optChipsHtml = optGroups.length > 0 ? `
+          <div class="flex flex-wrap items-center gap-1 pt-0.5">
+            ${optGroups.map(grp => item.availableOptions[grp].map(val => {
+const isPicked = item.selectedOptions && item.selectedOptions[grp] === val;
+const safeGrp = String(grp).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+const safeVal = String(val).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+return `<button type="button" onclick="selectCartItemOption(${idx}, '${safeGrp}', '${safeVal}')" class="px-2 py-0.5 rounded-lg text-[10px] font-bold transition active:scale-95 border ${isPicked ? 'bg-blue-600 text-white border-blue-600 shadow-2xs' : 'bg-slate-50 hover:bg-blue-50 text-slate-600 border-slate-200'}">${escapeHtml(val)}</button>`;
+}).join('')).join('')}
+          </div>
+        ` : '';
 return `
           <div class="px-2.5 py-2 rounded-xl bg-white border border-slate-200/90 shadow-2xs space-y-1.5">
             <!-- Baris Tunggal Ramping: Nomor, Nama Menu + Harga & Tombol Aksi Cepat -->
@@ -6143,6 +6491,7 @@ return `
                 <button type="button" onclick="changePosCartQty(${idx}, -${item.qty})" title="Hapus" class="w-8 h-8 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 active:scale-90 font-mono text-xs flex items-center justify-center transition select-none">🗑️</button>
               </div>
             </div>
+            ${optChipsHtml}
             <!-- Kotak Catatan Racikan (Hanya Tampil Saat Tombol 📝 Ditekan atau Sudah Ada Isi Catatan) -->
             ${showNoteBox ? `
               <input id="posCartNoteInput_${idx}" type="text" value="${escapeHtml(item.note || '')}" oninput="updatePosCartNote(${idx}, this.value)" placeholder="Ketik catatan racikan (misal: less sugar, es sedikit)..." class="w-full px-2.5 py-1 rounded-lg bg-amber-50/50 border border-amber-200 text-xs font-sans focus:outline-none focus:border-blue-600 focus:bg-white transition" />
@@ -6176,7 +6525,9 @@ totalEl.textContent = formatRupiah(finalTotal);
 if (typeof renderPosSmartUpsell === 'function') renderPosSmartUpsell();
 calculatePosChange();
 }
-function submitPosOrder() {
+let _isSubmittingPosOrder = false;
+async function submitPosOrder() {
+if (_isSubmittingPosOrder) return;
 if (!posState.selectedLocation) {
 if (posState.cartExpanded) togglePosCartExpand(false);
 showToast('⚠️ Harap tanyakan & pilih MEJA / LAYANAN terlebih dahulu!', 'pink');
@@ -6222,6 +6573,19 @@ return;
 const customerName = customerNameInput;
 const { rawSubtotal, discount, finalTotal, matchedPrivilege, discountLabel } = getPosCurrentFinalTotal();
 const totalPrice = finalTotal;
+const cashGivenVal = Number(posState.cashGiven) || 0;
+if (posState.paymentMethod === 'Tunai' && cashGivenVal > 0 && cashGivenVal < totalPrice && typeof KioskDialogEngine !== 'undefined') {
+const okShort = await KioskDialogEngine.confirm({
+title: 'Uang Tunai Kurang',
+message: `Uang diterima (${formatRupiah(cashGivenVal)}) kurang dari total tagihan (${formatRupiah(totalPrice)}).\n\nTetap simpan pesanan sebagai lunas Tunai?`,
+confirmText: 'Tetap Simpan',
+cancelText: 'Periksa Nominal',
+tone: 'warning'
+});
+if (!okShort) return;
+}
+_isSubmittingPosOrder = true;
+try {
 const isAllNonKitchen = posState.cart.length > 0 && posState.cart.every(c => c.nonKitchen === true);
 const initialStatus = isAllNonKitchen ? 'SELESAI' : 'DIPROSES';
 const metaObj = {
@@ -6231,22 +6595,24 @@ privilege: matchedPrivilege ? matchedPrivilege.keyword : ''
 const orderId = generateCollisionProofOrderId(posState.selectedLocation);
 const itemsList = posState.cart.map(c => {
 const itemNote = (c.note || '').trim();
+const optStr = formatCartItemOptionsStr(c);
 return {
 name: c.name,
 qty: c.qty,
 price: c.price,
-options: '',
+options: optStr,
 note: itemNote,
 done: Boolean(c.nonKitchen),
 nonKitchen: Boolean(c.nonKitchen)
 };
 });
-const summaryStr = itemsList.map(i => `${i.qty}x ${i.name}`).join(', ');
+const summaryStr = itemsList.map(i => `${i.qty}x ${i.name}${i.options ? ` (${i.options})` : ''}`).join(', ');
 const notesStr = itemsList.map(i => i.note ? `${i.name}: ${i.note}` : '').filter(Boolean).join(' • ') || '-';
 let paymentStatus = 'LUNAS';
 if (posState.paymentMethod === 'Open Tab') paymentStatus = 'OPEN TAB';
 if (posState.paymentMethod === 'Kasbon') paymentStatus = 'KASBON';
 const nowPosMs = Date.now();
+const cashChangeVal = (posState.paymentMethod === 'Tunai' && cashGivenVal > totalPrice) ? (cashGivenVal - totalPrice) : 0;
 const newOrder = {
 orderId,
 timestamp: getCurrentTimestampStr(),
@@ -6260,6 +6626,8 @@ subtotal: rawSubtotal,
 discount: discount,
 discountNote: discount > 0 ? (discountLabel || 'Privilege Diskon') : '',
 totalPrice,
+cashGiven: posState.paymentMethod === 'Tunai' ? (cashGivenVal || totalPrice) : 0,
+cashChange: cashChangeVal,
 paymentMethod: posState.paymentMethod,
 selectedAuth: posState.paymentMethod,
 paymentStatus,
@@ -6311,6 +6679,9 @@ status: initialStatus,
 items_json: JSON.stringify(newOrder.items),
 meta_json: JSON.stringify(metaObj)
 });
+} finally {
+_isSubmittingPosOrder = false;
+}
 }
 function simulateIncomingWebOrder() {
 if (!Array.isArray(MENU_CATALOG) || MENU_CATALOG.length === 0) {
@@ -6650,16 +7021,9 @@ return `
               ${formatRupiah(order.totalPrice)}
             </td>
             <td class="py-3 px-3.5 font-mono whitespace-nowrap">
-              <div class="flex items-center gap-1.5">
-                <div>
-                  <span class="font-bold text-captain-navy">${escapeHtml(order.paymentMethod || '-')}</span>
-                  <span class="block text-[10px] ${order.paymentStatus === 'LUNAS' ? 'text-emerald-600' : 'text-amber-600'}">${escapeHtml(order.paymentStatus || '')}</span>
-                </div>
-                ${!isVoided ? `
-                  <button type="button" onclick="openSwitchPaymentMethodModal('${escapeHtml(order.orderId)}')" title="Tinjau & Ubah Metode Bayar" class="p-1 rounded-lg bg-slate-100 hover:bg-blue-600 text-slate-500 hover:text-white transition shadow-2xs" aria-label="Ubah Metode Bayar">
-                    ✏️
-                  </button>
-                ` : ''}
+              <div>
+                <span class="font-bold text-captain-navy">${escapeHtml(order.paymentMethod || '-')}</span>
+                <span class="block text-[10px] ${order.paymentStatus === 'LUNAS' ? 'text-emerald-600' : 'text-amber-600'}">${escapeHtml(order.paymentStatus || '')}</span>
               </div>
             </td>
             <td class="py-3 px-3.5 whitespace-nowrap">
@@ -6725,11 +7089,15 @@ pagBar.innerHTML = `
 const ALL_MODAL_IDS = [
 'modalPos',
 'modalCheckoutTab',
+'modalSwitchPaymentMethod',
+'modalTableDetail',
+'modalConfirmClearTable',
 'modalPiutang',
 'modalPengeluaran',
 'modalHistory',
 'modalSyncQueue',
 'modalSettlement',
+'modalSettleDetail',
 'modalSettings',
 'modalCrewSwitch',
 'modalSecretGreeting',
@@ -7006,14 +7374,14 @@ return;
 }
 const kruSource = (Array.isArray(appState.kruList) && appState.kruList.length > 0)
 ? appState.kruList
-: DEFAULT_CREW;
+: DEFAULT_KRU_LIST;
 const supervisors = kruSource.filter(k => {
 const r = String(k.peran || '').toLowerCase();
 return r.includes('supervisor') || r.includes('owner') || r.includes('manager');
 });
-const pinMatched = supervisors.length === 0 || supervisors.some(s => String(s.pin).trim() === String(authRes.pin).trim());
+const pinMatched = supervisors.some(s => String(s.pin).trim() === String(authRes.pin).trim());
 if (!pinMatched) {
-showToast('❌ PIN Supervisor salah. Ubah modal awal ditolak.', 'pink');
+showToast('❌ PIN Supervisor salah atau akun Supervisor belum terdaftar. Ubah modal awal ditolak.', 'pink');
 return;
 }
 }
@@ -7100,7 +7468,9 @@ if (!inputEl) return;
 inputEl.value = '';
 calculateSettlementDiff();
 }
+let _isConfirmingSettlement = false;
 async function confirmSettlementShift() {
+if (_isConfirmingSettlement) return;
 const inputEl = document.getElementById('inputSettlementActualCash');
 if (!inputEl || inputEl.value === '') {
 await KioskDialogEngine.alert({
@@ -7109,6 +7479,27 @@ message: 'Harap masukkan nominal uang fisik yang ada di laci sebelum konfirmasi 
 tone: 'warning'
 });
 return;
+}
+const activeOpenTabs = (appState.orders || []).filter(o => o.paymentStatus === 'OPEN TAB' && o.status !== 'BATAL');
+let pendingOutboxCnt = 0;
+try {
+if (typeof SyncQueue !== 'undefined' && typeof SyncQueue.getPendingItems === 'function') {
+const pend = await SyncQueue.getPendingItems();
+pendingOutboxCnt = Array.isArray(pend) ? pend.length : 0;
+}
+} catch (_) {}
+if (activeOpenTabs.length > 0 || pendingOutboxCnt > 0) {
+const warnLines = [];
+if (activeOpenTabs.length > 0) warnLines.push(`• Masih ada ${activeOpenTabs.length} tiket Open Tab belum dibayar.`);
+if (pendingOutboxCnt > 0) warnLines.push(`• Masih ada ${pendingOutboxCnt} antrean Outbox belum tersinkron ke Sheets.`);
+const okPre = await KioskDialogEngine.confirm({
+title: 'Peringatan Sebelum Tutup Shift',
+message: `${warnLines.join('\n')}\n\nTetap lanjutkan Settlement Tutup Shift sekarang?`,
+confirmText: 'Tetap Settlement',
+cancelText: 'Periksa Dulu',
+tone: 'warning'
+});
+if (!okPre) return;
 }
 const note = (document.getElementById('inputSettlementNote')?.value || '').trim();
 const s = settlementLiveState;
@@ -7123,17 +7514,34 @@ tone: 'warning'
 });
 if (!proceed) return;
 }
+const confirmBtn = document.getElementById('btnConfirmSettlement');
+_isConfirmingSettlement = true;
+if (confirmBtn) {
+confirmBtn.disabled = true;
+confirmBtn.classList.add('opacity-60');
+}
+try {
 if (typeof ThermalPrinterEngine !== 'undefined') {
 try { await ThermalPrinterEngine.ensureConnected(); } catch (_) {}
 try { await ThermalPrinterEngine.openCashDrawer({ silent: true }); } catch (_) {}
 }
+const nowEndMs = Date.now();
+const fromMs = s.cutoff || ShiftEngine.getShiftCutoffMs();
+const bd = typeof ShiftEngine.breakdown === 'function' ? ShiftEngine.breakdown(fromMs, nowEndMs) : null;
+const snapshot = (bd && typeof ShiftEngine.buildSnapshot === 'function') ? ShiftEngine.buildSnapshot(bd, fromMs, nowEndMs) : null;
+let detailJsonStr = '';
+if (snapshot) {
+try { detailJsonStr = JSON.stringify(snapshot); } catch (_) { detailJsonStr = ''; }
+}
 const settlementRecord = {
-settlementId: 'SETTLE-' + Date.now(),
-timestamp: new Date().toISOString(),
+settlementId: 'SETTLE-' + nowEndMs,
+timestamp: new Date(nowEndMs).toISOString(),
 staffName: s.staffName,
 shiftStartStr: s.shiftStartStr,
 shiftEndStr: s.shiftEndStr,
 shiftDateStr: s.shiftDateStr,
+shiftStartMs: fromMs,
+shiftEndMs: nowEndMs,
 openingFloat: s.openingFloat ?? ShiftEngine.getOpeningFloat(),
 totalRevenue: s.totalRevenue,
 cashSales: s.cashSales,
@@ -7145,7 +7553,9 @@ shiftKasbon: s.shiftKasbon,
 targetCash: s.targetCash,
 actualCash: s.actualCash,
 diff: s.diff,
-note: note
+note: note,
+hasDetail: Boolean(snapshot),
+detail: snapshot || undefined
 };
 try {
 const rawHistory = localStorage.getItem('CAPTAIN_SETTLEMENT_HISTORY');
@@ -7153,10 +7563,10 @@ const historyList = rawHistory ? JSON.parse(rawHistory) : [];
 historyList.unshift(settlementRecord);
 localStorage.setItem('CAPTAIN_SETTLEMENT_HISTORY', JSON.stringify(historyList.slice(0, 50)));
 } catch (e) {}
-sendActionToSheets({
-action: 'SETTLEMENT_SHIFT',
-...settlementRecord
-});
+const payload = Object.assign({ action: 'SETTLEMENT_SHIFT' }, settlementRecord);
+delete payload.detail;
+if (detailJsonStr) payload.detailJson = detailJsonStr;
+sendActionToSheets(payload);
 if (typeof ThermalPrinterEngine !== 'undefined') {
 try {
 await ThermalPrinterEngine.printSettlementReceipt(settlementRecord, true);
@@ -7165,14 +7575,22 @@ console.warn('Cetak settlement gagal:', printErr);
 showToast('Slip settlement gagal tercetak otomatis. Gunakan Riwayat Settlement > Cetak Ulang.', 'pink');
 }
 }
-ShiftEngine.setShiftCutoffMs(Date.now());
+ShiftEngine.setShiftCutoffMs(nowEndMs);
 if (typeof ShiftEngine.clearOpeningFloatOverride === 'function') {
 ShiftEngine.clearOpeningFloatOverride();
 }
+const nextFloat = ShiftEngine.getOpeningFloat();
 renderAll();
 closeModal('modalSettlement');
-showToast(`Settlement shift berhasil! Laci kasir telah dibuka dan nominal dashboard di-reset ke Rp 0 untuk shift baru.`, 'emerald');
+showToast(`Settlement shift berhasil! Laci dibuka. Target fisik laci shift baru dimulai dari modal awal ${formatRupiah(nextFloat)}.`, 'emerald');
 playNotificationSound('ready');
+} finally {
+_isConfirmingSettlement = false;
+if (confirmBtn) {
+confirmBtn.disabled = false;
+confirmBtn.classList.remove('opacity-60');
+}
+}
 }
 function switchSettlementTab(tab) {
 const formTab = document.getElementById('tabSettlementForm');
@@ -7274,14 +7692,19 @@ return `
               <div class="flex justify-between text-amber-700"><span>Kasbon / Open Tab Baru:</span><span class="font-mono font-semibold">${formatRupiah(rec.shiftKasbon || 0)}</span></div>
               <div class="flex justify-between font-medium text-slate-700 pt-1 border-t border-slate-100"><span>Target Kas Laci:</span><span class="font-mono">${formatRupiah(rec.targetCash || 0)}</span></div>
             </div>
-            <!-- Tombol Aksi: Cetak Ulang & Toggle Rincian -->
-            <div class="pt-2 border-t border-slate-100 flex items-center justify-between gap-2">
+            <!-- Tombol Aksi: Detail Audit, Cetak Ulang & Toggle Rincian -->
+            <div class="pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
               <button type="button" onclick="document.getElementById('${detailId}').classList.toggle('hidden')" class="text-[11px] text-slate-500 hover:text-slate-800 font-semibold cursor-pointer">
                 Lihat Rincian Metrik ▾
               </button>
-              <button type="button" onclick="reprintSettlementRecord('${rec.settlementId}')" class="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1.5 shadow-2xs hover:shadow-xs transition active:scale-95 cursor-pointer">
-                <span>🖨️ Cetak Ulang Slip</span>
-              </button>
+              <div class="flex items-center gap-1.5">
+                <button type="button" onclick="openSettlementDetail('history', ${index})" class="px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-blue-50 text-slate-700 hover:text-blue-700 border border-slate-200 font-semibold text-xs flex items-center gap-1 transition active:scale-95 cursor-pointer">
+                  <span>🔍 Detail</span>
+                </button>
+                <button type="button" onclick="reprintSettlementRecord('${rec.settlementId}')" class="px-3.5 py-1.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs flex items-center gap-1.5 shadow-2xs hover:shadow-xs transition active:scale-95 cursor-pointer">
+                  <span>🖨️ Cetak Ulang</span>
+                </button>
+              </div>
             </div>
           </div>
         `;
@@ -7304,6 +7727,418 @@ showToast('Engine cetak tidak tersedia', 'pink');
 } catch (e) {
 console.error('Error reprinting settlement:', e);
 showToast('Gagal mencetak ulang settlement', 'pink');
+}
+}
+let settleDetailCtx = null;
+let settleDetailTab = 'summary';
+let settleDetailReqId = 0;
+function normSettlePayGroup(m) {
+const s = String(m || 'Tunai').trim().toUpperCase();
+if (s === 'QRIS') return 'QRIS';
+if (s === 'TRANSFER') return 'Transfer';
+return 'Tunai';
+}
+function opDayStartMsFor(ms) {
+const d = new Date(ms);
+if (d.getHours() < 5) d.setDate(d.getDate() - 1);
+d.setHours(5, 0, 0, 0);
+return d.getTime();
+}
+function resolveSettlementRange(rec, prevRec) {
+const toMs = Number(rec.shiftEndMs) || Date.parse(rec.timestamp || '') || Date.now();
+if (Number(rec.shiftStartMs) > 0) return { fromMs: Number(rec.shiftStartMs), toMs };
+const prevMs = prevRec ? (Number(prevRec.shiftEndMs) || Date.parse(prevRec.timestamp || '') || 0) : 0;
+const m = String(rec.shiftStartStr || '').match(/^(\d{1,2}):(\d{2})/);
+if (m) {
+const startD = new Date(toMs);
+startD.setHours(Number(m[1]), Number(m[2]), 0, 0);
+if (startD.getTime() > toMs + 60000) startD.setDate(startD.getDate() - 1);
+const estMs = startD.getTime();
+if (prevMs > 0 && Math.abs(prevMs - estMs) < 120000 && prevMs < toMs) {
+return { fromMs: prevMs + 1, toMs };
+}
+return { fromMs: estMs, toMs };
+}
+const opStart = opDayStartMsFor(toMs);
+return { fromMs: (prevMs > opStart && prevMs < toMs) ? (prevMs + 1) : opStart, toMs };
+}
+function cacheSettlementDetailLocally(settlementId, detailObj) {
+if (!settlementId || !detailObj) return;
+try {
+const raw = localStorage.getItem('CAPTAIN_SETTLEMENT_HISTORY');
+const hist = raw ? JSON.parse(raw) : [];
+let changed = false;
+hist.forEach(h => {
+if (h && h.settlementId === settlementId) {
+h.detail = detailObj;
+h.hasDetail = true;
+changed = true;
+}
+});
+if (changed) localStorage.setItem('CAPTAIN_SETTLEMENT_HISTORY', JSON.stringify(hist));
+} catch (_) {}
+}
+async function fetchSettlementDetailFromServer(settlementId) {
+const targetUrl = (SCRIPT_URL || DEFAULT_SCRIPT_URL || '').trim();
+if (!targetUrl || targetUrl.includes('TEMPEL_URL') || !navigator.onLine) return null;
+const sep = targetUrl.includes('?') ? '&' : '?';
+const url = appendStaffPinQuery(`${targetUrl}${sep}action=SETTLEMENT_DETAIL&settlementId=${encodeURIComponent(settlementId)}&t=${Date.now()}`);
+const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+const tid = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
+try {
+const res = await fetch(url, { redirect: 'follow', cache: 'no-cache', signal: ctrl ? ctrl.signal : undefined });
+if (tid) clearTimeout(tid);
+const data = await res.json();
+if (data && data.status === 'success' && data.detail && typeof data.detail === 'object') {
+return data.detail;
+}
+} catch (_) { if (tid) clearTimeout(tid); }
+return null;
+}
+function buildSettleContextFromDetail(rec, detail, sourceKind, extraNote) {
+const sales = Array.isArray(detail.sales) ? detail.sales : [];
+const expenses = Array.isArray(detail.expenses) ? detail.expenses : [];
+const kasbon = Array.isArray(detail.kasbon) ? detail.kasbon : [];
+let reconCash = 0, reconQris = 0, reconTrf = 0, reconCashExp = 0, reconNonCashExp = 0;
+sales.forEach(s => {
+const a = Number(s.a) || 0;
+const g = normSettlePayGroup(s.m);
+if (g === 'QRIS') reconQris += a;
+else if (g === 'Transfer') reconTrf += a;
+else reconCash += a;
+});
+expenses.forEach(e => {
+const a = Number(e.a) || 0;
+if (e.drw) reconCashExp += a; else reconNonCashExp += a;
+});
+const reconNonCash = reconQris + reconTrf;
+const reconRev = reconCash + reconNonCash;
+const reconFloat = rec.openingFloat != null
+? Number(rec.openingFloat)
+: (detail && detail.openingFloat != null
+? Number(detail.openingFloat)
+: Math.max(0, (Number(rec.targetCash) || 0) - reconCash + reconCashExp));
+const reconTarget = reconFloat + reconCash - reconCashExp;
+let mismatch = null;
+if (sourceKind === 'reconstruct') {
+const diffs = [];
+if (reconRev !== (Number(rec.totalRevenue) || 0)) diffs.push(`Omzet tersimpan ${formatRupiah(rec.totalRevenue)} vs data saat ini ${formatRupiah(reconRev)}`);
+if (reconCash !== (Number(rec.cashSales) || 0)) diffs.push(`Tunai tersimpan ${formatRupiah(rec.cashSales)} vs data saat ini ${formatRupiah(reconCash)}`);
+if (reconNonCash !== (Number(rec.qrisSales) || 0)) diffs.push(`Non-Tunai tersimpan ${formatRupiah(rec.qrisSales)} vs data saat ini ${formatRupiah(reconNonCash)}`);
+if (reconCashExp !== (Number(rec.cashExpense) || 0)) diffs.push(`Keluar Laci tersimpan ${formatRupiah(rec.cashExpense)} vs data saat ini ${formatRupiah(reconCashExp)}`);
+if (reconTarget !== (Number(rec.targetCash) || 0)) diffs.push(`Target tersimpan ${formatRupiah(rec.targetCash)} vs data saat ini ${formatRupiah(reconTarget)}`);
+if (diffs.length) mismatch = diffs;
+}
+return {
+rec: Object.assign({ openingFloat: reconFloat }, rec),
+sourceKind,
+extraNote: extraNote || '',
+sales,
+expenses,
+kasbon,
+openingFloat: reconFloat,
+qrisOnly: reconQris,
+transferOnly: reconTrf,
+truncated: !!detail.truncated,
+mismatch
+};
+}
+async function openSettlementDetail(mode, idx) {
+const reqId = ++settleDetailReqId;
+settleDetailTab = 'summary';
+if (mode === 'active') {
+const now = new Date();
+const fromMs = settlementLiveState?.cutoff || ShiftEngine.getShiftCutoffMs();
+const bd = ShiftEngine.breakdown(fromMs, now.getTime());
+const startD = new Date(bd.cutoff);
+const pad2 = n => String(n).padStart(2, '0');
+const actRaw = document.getElementById('inputSettlementActualCash')?.value;
+const actualCash = (actRaw !== undefined && actRaw !== '' && Number.isFinite(Number(actRaw))) ? Number(actRaw) : bd.targetCash;
+const activeCrew = typeof getActiveStaffInfo === 'function' ? getActiveStaffInfo() : (appState.activeCrew || { nama: 'Kasir' });
+const rec = {
+settlementId: 'SHIFT-AKTIF',
+shiftDateStr: getCurrentTimestampStr() + ' WIB',
+staffName: `${activeCrew.nama || 'Kasir'} (${activeCrew.peran || 'Kasir'})`,
+shiftStartStr: `${pad2(startD.getHours())}:${pad2(startD.getMinutes())} WIB`,
+shiftEndStr: `${pad2(now.getHours())}:${pad2(now.getMinutes())} WIB`,
+openingFloat: bd.openingFloat,
+totalRevenue: bd.totalRevenue,
+cashSales: bd.cashSales,
+qrisSales: bd.nonCashSales,
+cashExpense: bd.cashExpense,
+qrisExpense: bd.qrisExpense,
+totalExpense: bd.totalExpense,
+shiftKasbon: bd.shiftKasbon,
+targetCash: bd.targetCash,
+actualCash,
+diff: actualCash - bd.targetCash,
+note: (document.getElementById('inputSettlementNote')?.value || '').trim() || '-'
+};
+settleDetailCtx = buildSettleContextFromDetail(rec, { sales: bd.sales, expenses: bd.expenses, kasbon: bd.kasbon, truncated: false }, 'active');
+renderSettleDetailModal();
+openModal('modalSettleDetail');
+return;
+}
+let hist = [];
+try { hist = JSON.parse(localStorage.getItem('CAPTAIN_SETTLEMENT_HISTORY') || '[]'); } catch (_) {}
+const rec = hist[idx];
+if (!rec) {
+showToast('Data settlement tidak ditemukan', 'pink');
+return;
+}
+const prevRec = hist[idx + 1] || null;
+if (rec.detail && typeof rec.detail === 'object') {
+settleDetailCtx = buildSettleContextFromDetail(rec, rec.detail, 'snapshot');
+renderSettleDetailModal();
+openModal('modalSettleDetail');
+return;
+}
+if (rec.hasDetail && navigator.onLine) {
+settleDetailCtx = null;
+const tEl = document.getElementById('sdTitle');
+const subEl = document.getElementById('sdSub');
+const warnEl = document.getElementById('sdWarn');
+const bodyEl = document.getElementById('sdBody');
+const btnP = document.getElementById('sdBtnPrint');
+if (tEl) tEl.textContent = `🔍 Detail Settlement — ${rec.staffName || 'Kasir'}`;
+if (subEl) subEl.innerHTML = `<span>${escapeHtml(rec.shiftDateStr || '')}</span><span class="px-2 py-0.5 rounded-full bg-blue-500 text-white text-[10px] font-bold">Memuat Snapshot...</span>`;
+if (warnEl) warnEl.classList.add('hidden');
+if (bodyEl) bodyEl.innerHTML = `<div class="py-8 text-center text-slate-400">⏳ Mengambil snapshot detail dari Google Sheets...</div>`;
+if (btnP) btnP.disabled = true;
+openModal('modalSettleDetail');
+const srvDetail = await fetchSettlementDetailFromServer(rec.settlementId);
+if (reqId !== settleDetailReqId) return;
+if (btnP) btnP.disabled = false;
+if (srvDetail) {
+cacheSettlementDetailLocally(rec.settlementId, srvDetail);
+settleDetailCtx = buildSettleContextFromDetail(rec, srvDetail, 'snapshot');
+renderSettleDetailModal();
+return;
+}
+const rng = resolveSettlementRange(rec, prevRec);
+const bd = ShiftEngine.breakdown(rng.fromMs, rng.toMs);
+settleDetailCtx = buildSettleContextFromDetail(rec, bd, 'reconstruct', 'Snapshot server belum bisa dimuat — menampilkan rekonstruksi lokal.');
+renderSettleDetailModal();
+return;
+}
+const rng = resolveSettlementRange(rec, prevRec);
+const bd = ShiftEngine.breakdown(rng.fromMs, rng.toMs);
+const offlineHint = (rec.hasDetail && !navigator.onLine) ? 'Perangkat sedang offline — menampilkan rekonstruksi lokal.' : '';
+settleDetailCtx = buildSettleContextFromDetail(rec, bd, 'reconstruct', offlineHint);
+renderSettleDetailModal();
+openModal('modalSettleDetail');
+}
+function renderSettleDetailModal() {
+const ctx = settleDetailCtx;
+if (!ctx) return;
+const r = ctx.rec;
+const btnP = document.getElementById('sdBtnPrint');
+if (btnP) btnP.disabled = false;
+const tEl = document.getElementById('sdTitle');
+if (tEl) tEl.textContent = `🔍 Detail Settlement — ${r.staffName || 'Kasir'}`;
+const rangeTxt = (r.shiftStartStr && r.shiftEndStr) ? `Shift ${r.shiftStartStr} → ${r.shiftEndStr}` : '';
+const srcBadge = ctx.sourceKind === 'snapshot'
+? '<span class="px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10px] font-bold">Snapshot</span>'
+: (ctx.sourceKind === 'active'
+? '<span class="px-2 py-0.5 rounded-full bg-blue-500 text-white text-[10px] font-bold">Shift Berjalan</span>'
+: '<span class="px-2 py-0.5 rounded-full bg-amber-500 text-amber-950 text-[10px] font-bold">Rekonstruksi</span>');
+const subEl = document.getElementById('sdSub');
+if (subEl) {
+subEl.innerHTML = [
+r.shiftDateStr ? `<span>${escapeHtml(r.shiftDateStr)}</span>` : '',
+rangeTxt ? `<span>• ${escapeHtml(rangeTxt)}</span>` : '',
+srcBadge
+].filter(Boolean).join(' ');
+}
+const warnEl = document.getElementById('sdWarn');
+if (warnEl) {
+if (ctx.mismatch && ctx.mismatch.length) {
+warnEl.innerHTML = `<strong>⚠️ Data transaksi telah berubah sejak settlement (atau melewati batas arsip lokal).</strong><br/>Angka resmi tetap mengacu pada nilai yang tersimpan (${formatRupiah(r.totalRevenue)} / Target ${formatRupiah(r.targetCash)}).<br/><span class="font-mono text-[11px]">${ctx.mismatch.map(escapeHtml).join(' • ')}</span>`;
+warnEl.classList.remove('hidden');
+} else if (ctx.extraNote) {
+warnEl.innerHTML = `ℹ️ ${escapeHtml(ctx.extraNote)}`;
+warnEl.classList.remove('hidden');
+} else {
+warnEl.classList.add('hidden');
+}
+}
+const cSales = document.getElementById('sdCntSales');
+const cExp = document.getElementById('sdCntExp');
+const cKb = document.getElementById('sdCntKasbon');
+if (cSales) cSales.textContent = String(ctx.sales.length);
+if (cExp) cExp.textContent = String(ctx.expenses.length);
+if (cKb) cKb.textContent = String(ctx.kasbon.length);
+switchSettleDetailTab(settleDetailTab);
+}
+function switchSettleDetailTab(tab) {
+settleDetailTab = tab;
+const tabs = [
+['sdTabSummary', 'summary'],
+['sdTabSales', 'sales'],
+['sdTabExp', 'expenses'],
+['sdTabKasbon', 'kasbon']
+];
+tabs.forEach(([elId, key]) => {
+const el = document.getElementById(elId);
+if (!el) return;
+el.className = key === tab
+? 'px-3 py-1.5 rounded-xl text-xs font-bold bg-blue-600 text-white shadow-2xs transition'
+: 'px-3 py-1.5 rounded-xl text-xs font-semibold bg-white text-slate-600 border border-slate-200 transition';
+});
+renderSettleDetailBody();
+}
+function renderSettleDetailBody() {
+const ctx = settleDetailCtx;
+const body = document.getElementById('sdBody');
+if (!ctx || !body) return;
+const r = ctx.rec;
+if (settleDetailTab === 'summary') {
+const diff = Number(r.diff) || 0;
+const diffCls = diff === 0 ? 'sd-pill-ok' : (diff > 0 ? 'sd-pill-over' : 'sd-pill-warn');
+const diffLabel = diff === 0 ? 'PAS' : (diff > 0 ? 'LEBIH' : 'KURANG');
+const diffSign = diff > 0 ? '+' : '';
+const nonCashSub = (ctx.qrisOnly > 0 || ctx.transferOnly > 0)
+? `<div class="text-[11px] text-slate-500 mt-1.5">Rincian Non-Tunai: QRIS <span class="font-mono font-bold">${formatRupiah(ctx.qrisOnly)}</span> • Transfer <span class="font-mono font-bold">${formatRupiah(ctx.transferOnly)}</span></div>`
+: '';
+const negTargetNote = (Number(r.targetCash) || 0) < 0
+? `<div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">⚠️ <strong>Target Laci minus:</strong> Pengeluaran dari laci (${formatRupiah(r.cashExpense)}) melebihi penjualan tunai (${formatRupiah(r.cashSales)}) pada shift ini.</div>`
+: '';
+const truncNote = ctx.truncated
+? `<div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900">ℹ️ Daftar rincian pada snapshot dipotong untuk batas sel Google Sheets, namun seluruh total angka di atas 100% akurat.</div>`
+: '';
+body.innerHTML = `
+          <div class="sd-formula-grid">
+            <div class="sd-formula-card space-y-1">
+              <div class="font-bold text-xs text-slate-800 mb-1">1. Omzet Shift</div>
+              <div class="sd-formula-row"><span>Penjualan Tunai</span><span class="font-mono font-semibold">${formatRupiah(r.cashSales)}</span></div>
+              <div class="sd-formula-row"><span>QRIS / Non-Tunai</span><span class="font-mono font-semibold">${formatRupiah(r.qrisSales)}</span></div>
+              <div class="sd-formula-row sd-formula-total text-blue-700"><span>Total Omzet</span><span class="font-mono">${formatRupiah(r.totalRevenue)}</span></div>
+              ${nonCashSub}
+            </div>
+            <div class="sd-formula-card space-y-1">
+              <div class="font-bold text-xs text-slate-800 mb-1">2. Target Kas Laci</div>
+              <div class="sd-formula-row"><span>Modal Awal Laci</span><span class="font-mono font-semibold">${formatRupiah(ctx.openingFloat ?? r.openingFloat ?? 0)}</span></div>
+              <div class="sd-formula-row"><span>(+) Penjualan Tunai</span><span class="font-mono font-semibold">${formatRupiah(r.cashSales)}</span></div>
+              <div class="sd-formula-row text-rose-700"><span>(−) Keluar Laci</span><span class="font-mono font-semibold">${formatRupiah(r.cashExpense)}</span></div>
+              <div class="sd-formula-row sd-formula-total text-slate-900"><span>Target Laci</span><span class="font-mono">${formatRupiah(r.targetCash)}</span></div>
+            </div>
+            <div class="sd-formula-card space-y-1">
+              <div class="flex items-center justify-between mb-1">
+                <span class="font-bold text-xs text-slate-800">3. Selisih Laci</span>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${diffCls}">${diffLabel}</span>
+              </div>
+              <div class="sd-formula-row"><span>Kas Fisik Aktual</span><span class="font-mono font-semibold">${formatRupiah(r.actualCash)}</span></div>
+              <div class="sd-formula-row"><span>Target Kas Laci</span><span class="font-mono font-semibold">${formatRupiah(r.targetCash)}</span></div>
+              <div class="sd-formula-row sd-formula-total ${diff < 0 ? 'text-rose-700' : (diff > 0 ? 'text-blue-700' : 'text-emerald-700')}"><span>Selisih (Fisik − Target)</span><span class="font-mono">${diffSign}${formatRupiah(diff)}</span></div>
+            </div>
+          </div>
+          <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 flex flex-wrap justify-between gap-2 text-xs">
+            <span><strong>Kasbon Baru Shift:</strong> <span class="font-mono font-bold">${formatRupiah(r.shiftKasbon || 0)}</span> <span class="text-slate-400">(info, tidak masuk omzet)</span></span>
+            <span><strong>Pengeluaran Non-Laci:</strong> <span class="font-mono font-bold">${formatRupiah(r.qrisExpense || 0)}</span></span>
+            <span><strong>Catatan:</strong> ${escapeHtml(r.note || '-')}</span>
+          </div>
+          ${negTargetNote}${truncNote}
+        `;
+return;
+}
+if (settleDetailTab === 'sales') {
+if (!ctx.sales.length) {
+body.innerHTML = `<div class="py-8 text-center text-slate-400">Tidak ada rincian transaksi omzet pada shift ini.</div>`;
+return;
+}
+const groups = ['Tunai', 'QRIS', 'Transfer'];
+body.innerHTML = groups.map(grp => {
+const items = ctx.sales.filter(s => normSettlePayGroup(s.m) === grp);
+if (!items.length) return '';
+const sub = items.reduce((acc, s) => acc + (Number(s.a) || 0), 0);
+return `
+            <div class="border border-slate-200 rounded-2xl overflow-hidden">
+              <div class="px-3.5 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between font-bold text-slate-800">
+                <span>${grp === 'Tunai' ? '💵' : '💳'} ${grp} (${items.length} transaksi)</span>
+                <span class="font-mono">${formatRupiah(sub)}</span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead class="bg-slate-50 text-slate-500 border-b border-slate-100"><tr><th class="py-2 px-3">Jam</th><th class="py-2 px-3">ID</th><th class="py-2 px-3">Meja / Pelanggan</th><th class="py-2 px-3 text-right">Nominal</th></tr></thead>
+                  <tbody class="divide-y divide-slate-100">${items.map(s => `<tr>
+                    <td class="py-2 px-3 font-mono">${escapeHtml(s.t || '-')}</td>
+                    <td class="py-2 px-3 font-mono">#${escapeHtml(s.id || '-')} ${s.k ? '<span class="px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 text-[10px] font-bold">CICILAN</span>' : ''}</td>
+                    <td class="py-2 px-3">${escapeHtml(s.loc || '-')} • <strong>${escapeHtml(s.nm || 'Tamu')}</strong></td>
+                    <td class="py-2 px-3 text-right font-mono font-bold">${formatRupiah(s.a)}</td>
+                  </tr>`).join('')}</tbody>
+                </table>
+              </div>
+            </div>`;
+}).join('');
+return;
+}
+if (settleDetailTab === 'expenses') {
+if (!ctx.expenses.length) {
+body.innerHTML = `<div class="py-8 text-center text-slate-400">Tidak ada pengeluaran pada shift ini.</div>`;
+return;
+}
+const drwList = ctx.expenses.filter(e => e.drw);
+const nonDrwList = ctx.expenses.filter(e => !e.drw);
+const renderExpGrp = (title, list) => {
+if (!list.length) return '';
+const sub = list.reduce((acc, e) => acc + (Number(e.a) || 0), 0);
+return `
+            <div class="border border-slate-200 rounded-2xl overflow-hidden">
+              <div class="px-3.5 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between font-bold text-slate-800">
+                <span>${title} (${list.length})</span>
+                <span class="font-mono">${formatRupiah(sub)}</span>
+              </div>
+              <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse text-xs">
+                  <thead class="bg-slate-50 text-slate-500 border-b border-slate-100"><tr><th class="py-2 px-3">Jam</th><th class="py-2 px-3">Kategori &amp; Keterangan</th><th class="py-2 px-3">Sumber</th><th class="py-2 px-3 text-right">Nominal</th></tr></thead>
+                  <tbody class="divide-y divide-slate-100">${list.map(e => `<tr>
+                    <td class="py-2 px-3 font-mono">${escapeHtml(e.t || '-')}</td>
+                    <td class="py-2 px-3"><span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 font-semibold">${escapeHtml(e.cat || '-')}</span> ${escapeHtml(e.desc || '-')}</td>
+                    <td class="py-2 px-3">${escapeHtml(e.src || '-')}</td>
+                    <td class="py-2 px-3 text-right font-mono font-bold">${formatRupiah(e.a)}</td>
+                  </tr>`).join('')}</tbody>
+                </table>
+              </div>
+            </div>`;
+};
+body.innerHTML = renderExpGrp('💸 Keluar dari Laci (Mengurangi Target)', drwList)
++ renderExpGrp('🏦 Non-Laci / Rekening (Tidak Mengurangi Target)', nonDrwList);
+return;
+}
+if (!ctx.kasbon.length) {
+body.innerHTML = `<div class="py-8 text-center text-slate-400">Tidak ada kasbon baru yang dicatat pada shift ini.</div>`;
+return;
+}
+const kbSum = ctx.kasbon.reduce((acc, k) => acc + (Number(k.a) || 0), 0);
+body.innerHTML = `
+        <div class="p-3 rounded-xl bg-blue-50 border border-blue-200 text-blue-900">ℹ️ Daftar kasbon baru pada shift ini bersifat informasi dan <strong>tidak masuk ke Omzet</strong> sampai dilunasi.</div>
+        <div class="border border-slate-200 rounded-2xl overflow-hidden">
+          <div class="px-3.5 py-2 bg-slate-100 border-b border-slate-200 flex items-center justify-between font-bold text-slate-800">
+            <span>📒 Kasbon Baru (${ctx.kasbon.length} nota)</span>
+            <span class="font-mono">${formatRupiah(kbSum)}</span>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="w-full text-left border-collapse text-xs">
+              <thead class="bg-slate-50 text-slate-500 border-b border-slate-100"><tr><th class="py-2 px-3">Jam</th><th class="py-2 px-3">ID</th><th class="py-2 px-3">Meja / Pelanggan</th><th class="py-2 px-3 text-right">Tagihan</th></tr></thead>
+              <tbody class="divide-y divide-slate-100">${ctx.kasbon.map(k => `<tr>
+                <td class="py-2 px-3 font-mono">${escapeHtml(k.t || '-')}</td>
+                <td class="py-2 px-3 font-mono">#${escapeHtml(k.id || '-')}</td>
+                <td class="py-2 px-3">${escapeHtml(k.loc || '-')} • <strong>${escapeHtml(k.nm || 'Tamu')}</strong></td>
+                <td class="py-2 px-3 text-right font-mono font-bold">${formatRupiah(k.a)}</td>
+              </tr>`).join('')}</tbody>
+            </table>
+          </div>
+        </div>`;
+}
+function printCurrentSettleDetail() {
+if (!settleDetailCtx) {
+showToast('Detail belum siap dicetak', 'amber');
+return;
+}
+if (typeof ThermalPrinterEngine !== 'undefined' && typeof ThermalPrinterEngine.printSettlementDetail === 'function') {
+ThermalPrinterEngine.printSettlementDetail(settleDetailCtx);
+} else {
+showToast('Engine cetak detail belum tersedia', 'pink');
 }
 }
 async function testGeminiApiKey() {
@@ -8074,6 +8909,12 @@ function renderAll() {
 updateHeaderMetrics();
 if (currentRole === 'barista') {
 renderBaristaKds();
+} else if (currentRole === 'radar') {
+if (typeof renderRadarFloorMap === 'function') renderRadarFloorMap();
+const dm = document.getElementById('modalTableDetail');
+if (dm && !dm.classList.contains('hidden') && typeof currentTableDetailLoc !== 'undefined' && currentTableDetailLoc && typeof renderTableDetail === 'function') {
+renderTableDetail();
+}
 } else {
 renderCashierKanban();
 }
@@ -8087,9 +8928,15 @@ renderTransactionHistory();
 }
 }
 function scrollToOpenTabSection() {
-const openTabHeading = document.getElementById('headingOpenTabSection');
-if (openTabHeading) {
-openTabHeading.scrollIntoView({ behavior: 'smooth', block: 'start' });
+if (currentRole !== 'kasir' && typeof switchRole === 'function') {
+switchRole('kasir');
+}
+const openTabCol = document.getElementById('kanbanColOpenTab');
+if (openTabCol) {
+if (typeof setKanbanTabletView === 'function' && window.innerWidth < 1280) {
+setKanbanTabletView('col4');
+}
+openTabCol.scrollIntoView({ behavior: 'smooth', block: 'start' });
 } else {
 const viewKasir = document.getElementById('viewKasir');
 if (viewKasir) viewKasir.scrollIntoView({ behavior: 'smooth' });
@@ -8261,6 +9108,126 @@ totalExpense,
 shiftKasbon,
 targetCash
 };
+},
+breakdown(fromMs, toMs = Infinity, explicitFloat = undefined) {
+const cut = Number(fromMs) || 0;
+const end = Number.isFinite(toMs) ? Number(toMs) : Infinity;
+const openingFloat = (explicitFloat !== undefined && explicitFloat !== null)
+? Math.max(0, Number(explicitFloat) || 0)
+: this.getOpeningFloat();
+const normGrp = (m) => {
+const s = String(m || 'Tunai').trim().toUpperCase();
+if (s === 'QRIS') return 'QRIS';
+if (s === 'TRANSFER') return 'Transfer';
+return 'Tunai';
+};
+const fmtHm = (ms, fallbackStr) => {
+if (ms && Number(ms) > 0) {
+const d = new Date(Number(ms));
+return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+const m = String(fallbackStr || '').match(/(\d{2}:\d{2})/);
+return m ? m[1] : '-';
+};
+let cashSales = 0, qrisOnly = 0, transferOnly = 0, shiftKasbon = 0;
+const sales = [], expenses = [], kasbon = [];
+const arsipInRange = (appState.piutangArsip || []).filter(a => {
+if (!a) return false;
+const t = Number(a.settledAtMs) || (a.tgl_lunas && a.tgl_lunas !== '-' ? parseOrderTimestampToDateObj(a.tgl_lunas, 0).getTime() : 0);
+return t >= cut && t <= end;
+});
+const arsipBaseIds = new Set();
+arsipInRange.forEach(a => {
+const id = String(a.order_id || '');
+arsipBaseIds.add(id.replace(/-C[A-Z0-9]+$/i, ''));
+const amt = Number(a.total_tagihan) || 0;
+const grp = normGrp(a.metode_pelunasan);
+if (grp === 'QRIS') qrisOnly += amt;
+else if (grp === 'Transfer') transferOnly += amt;
+else cashSales += amt;
+const t = Number(a.settledAtMs) || (a.tgl_lunas && a.tgl_lunas !== '-' ? parseOrderTimestampToDateObj(a.tgl_lunas, 0).getTime() : 0);
+sales.push({
+ms: t, t: fmtHm(t, a.tgl_lunas), id: id.slice(-10),
+loc: 'Pelunasan', nm: String(a.nama_pelanggan || 'Tamu'),
+m: grp, a: amt, k: 1
+});
+});
+(appState.orders || []).forEach(o => {
+if (!o || o.status === 'BATAL' || o.status === 'KADALUARSA') return;
+const crtMs = (o.createdAtMs && Number(o.createdAtMs) > 0) ? Number(o.createdAtMs) : (o.timestamp ? parseOrderTimestampToDateObj(o.timestamp, 0).getTime() : 0);
+if (o.paymentStatus === 'KASBON') {
+if (crtMs >= cut && crtMs <= end) {
+const amt = Number(o.totalPrice) || 0;
+shiftKasbon += amt;
+kasbon.push({
+ms: crtMs, t: fmtHm(crtMs, o.timestamp), id: String(o.orderId || '').slice(-10),
+loc: String(o.location || '-'), nm: String(o.customerName || 'Tamu'), a: amt
+});
+}
+return;
+}
+if (o.paymentStatus !== 'LUNAS') return;
+if (arsipBaseIds.has(o.orderId)) return;
+const effMs = Math.max(Number(o.settledAtMs) || 0, crtMs);
+if (effMs < cut || effMs > end) return;
+const amt = Number(o.totalPrice) || 0;
+const grp = normGrp(o.paymentMethod);
+if (grp === 'QRIS') qrisOnly += amt;
+else if (grp === 'Transfer') transferOnly += amt;
+else cashSales += amt;
+sales.push({
+ms: effMs, t: fmtHm(effMs, o.timestamp), id: String(o.orderId || '').slice(-10),
+loc: String(o.location || '-'), nm: String(o.customerName || 'Tamu'),
+m: grp, a: amt, k: 0
+});
+});
+let cashExpense = 0, qrisExpense = 0;
+(appState.pengeluaran || []).forEach(e => {
+const t = e.createdAtMs ? Number(e.createdAtMs) : (e.timestamp ? parseOrderTimestampToDateObj(e.timestamp, 0).getTime() : 0);
+if (t >= cut && t <= end) {
+const amt = Number(e.nominal) || 0;
+const drw = isExpenseCashDrawer(e.sumberDana) ? 1 : 0;
+if (drw) cashExpense += amt; else qrisExpense += amt;
+expenses.push({
+ms: t, t: fmtHm(t, e.timestamp), cat: String(e.kategori || '-'),
+desc: String(e.keterangan || '-'), src: String(e.sumberDana || '-'),
+drw, a: amt
+});
+}
+});
+sales.sort((a, b) => (a.ms || 0) - (b.ms || 0));
+expenses.sort((a, b) => (a.ms || 0) - (b.ms || 0));
+kasbon.sort((a, b) => (a.ms || 0) - (b.ms || 0));
+const nonCashSales = qrisOnly + transferOnly;
+return {
+cutoff: cut, endMs: end,
+openingFloat,
+cashSales, qrisOnly, transferOnly, nonCashSales,
+totalRevenue: cashSales + nonCashSales,
+cashExpense, qrisExpense, totalExpense: cashExpense + qrisExpense,
+shiftKasbon, targetCash: openingFloat + cashSales - cashExpense,
+sales, expenses, kasbon
+};
+},
+buildSnapshot(bd, fromMs, toMs) {
+const stripSale = s => ({ t: s.t, id: s.id, loc: String(s.loc || '').slice(0, 24), nm: String(s.nm || '').slice(0, 24), m: s.m, a: s.a, k: s.k ? 1 : 0 });
+const stripExp = e => ({ t: e.t, cat: String(e.cat || '').slice(0, 20), desc: String(e.desc || '').slice(0, 48), src: String(e.src || '').slice(0, 20), drw: e.drw ? 1 : 0, a: e.a });
+const stripKb = k => ({ t: k.t, id: k.id, loc: String(k.loc || '').slice(0, 20), nm: String(k.nm || '').slice(0, 24), a: k.a });
+const MAX_S = 300, MAX_E = 150, MAX_K = 100;
+const truncated = (bd.sales.length > MAX_S) || (bd.expenses.length > MAX_E) || (bd.kasbon.length > MAX_K);
+const snap = {
+v: 2, fromMs: Number(fromMs) || 0, toMs: Number(toMs) || Date.now(),
+openingFloat: Number(bd.openingFloat) || 0,
+sales: bd.sales.slice(0, MAX_S).map(stripSale),
+expenses: bd.expenses.slice(0, MAX_E).map(stripExp),
+kasbon: bd.kasbon.slice(0, MAX_K).map(stripKb),
+truncated
+};
+while (JSON.stringify(snap).length > 44000 && snap.sales.length > 20) {
+snap.sales = snap.sales.slice(0, Math.floor(snap.sales.length * 0.8));
+snap.truncated = true;
+}
+return snap;
 }
 };
 function updateModernDashboard(precomputedSm = null) {
@@ -8396,10 +9363,16 @@ const now = new Date();
 const padZero = n => String(n).padStart(2, '0');
 const todayKey = `${now.getFullYear()}-${padZero(now.getMonth() + 1)}-${padZero(now.getDate())}`;
 const ordList = Array.isArray(appState.orders) ? appState.orders : [];
-const firstOrd = ordList[0] || {};
-const lastOrd = ordList[ordList.length - 1] || {};
+let paidCnt = 0, paidSum = 0;
+for (let i = 0; i < ordList.length; i++) {
+const o = ordList[i];
+if (o && o.paymentStatus === 'LUNAS' && o.status !== 'BATAL') {
+paidCnt++;
+paidSum += Number(o.totalPrice) || 0;
+}
+}
 const catLen = Array.isArray(MENU_CATALOG) ? MENU_CATALOG.length : 0;
-const nextSig = `${todayKey}|${ordList.length}|${firstOrd.orderId || ''}:${firstOrd.status || ''}:${firstOrd.paymentStatus || ''}:${firstOrd.totalPrice || 0}|${lastOrd.orderId || ''}:${lastOrd.status || ''}|${catLen}`;
+const nextSig = `${todayKey}|${ordList.length}|${paidCnt}|${paidSum}|${catLen}`;
 const modalElCheck = document.getElementById('modalSalesTrend');
 const trendModalOpen = modalElCheck && !modalElCheck.classList.contains('hidden');
 if (!force && !trendModalOpen && _lastCard4AnalyticsSig === nextSig) {
@@ -8430,13 +9403,6 @@ totalRealOrdersFound++;
 days.forEach(d => {
 d.total = dailyMap[d.ymd] || 0;
 });
-if (totalRealOrdersFound === 0) {
-days.forEach((d, idx) => {
-if (idx < 29) {
-d.total = 380000 + Math.floor(Math.sin((idx + 2) / 2.5) * 120000) + (idx * 9000);
-}
-});
-}
 const last7Days = days.slice(-7).reduce((acc, d) => acc + d.total, 0);
 const prev7Days = days.slice(-14, -7).reduce((acc, d) => acc + d.total, 0);
 let diffPct = 0;
@@ -8503,21 +9469,21 @@ salesCountMap[key] = (salesCountMap[key] || 0) + (Number(it.qty) || 1);
 });
 }
 });
-if (Object.values(salesCountMap).reduce((a, b) => a + b, 0) < 5) {
-if (salesCountMap['Es Kopi Susu Sejawat'] !== undefined) salesCountMap['Es Kopi Susu Sejawat'] = 48;
-if (salesCountMap['V60 Specialty Gayo'] !== undefined) salesCountMap['V60 Specialty Gayo'] = 26;
-if (salesCountMap['Croissant Butter'] !== undefined) salesCountMap['Croissant Butter'] = 19;
-}
 const sortedMenu = Object.entries(salesCountMap).sort((a, b) => b[1] - a[1]);
-const top3 = sortedMenu.slice(0, 3);
+const hasAnySold = sortedMenu.some(it => it[1] > 0);
+const top3 = sortedMenu.filter(it => it[1] > 0).slice(0, 3);
 const slow3 = sortedMenu.slice(-3).reverse();
 const top3El = document.getElementById('feedTop3BestSeller');
 if (top3El) {
-top3El.innerHTML = top3.map((it, idx) => `<div class="truncate"><strong class="text-slate-800">${idx + 1}.</strong> ${it[0]} <span class="text-[10px] text-emerald-600 font-mono font-bold">(${it[1]})</span></div>`).join('');
+top3El.innerHTML = hasAnySold
+? top3.map((it, idx) => `<div class="truncate"><strong class="text-slate-800">${idx + 1}.</strong> ${escapeHtml(it[0])} <span class="text-[10px] text-emerald-600 font-mono font-bold">(${it[1]})</span></div>`).join('')
+: `<div class="text-slate-400 italic text-[10px]">Belum ada penjualan</div>`;
 }
 const slow3El = document.getElementById('feedTop3SlowMoving');
 if (slow3El) {
-slow3El.innerHTML = slow3.map((it, idx) => `<div class="truncate text-slate-500"><strong class="text-slate-700">${idx + 1}.</strong> ${it[0]} <span class="text-[10px] text-amber-600 font-mono">(${it[1]})</span></div>`).join('');
+slow3El.innerHTML = sortedMenu.length > 0
+? slow3.map((it, idx) => `<div class="truncate text-slate-500"><strong class="text-slate-700">${idx + 1}.</strong> ${escapeHtml(it[0])} <span class="text-[10px] text-amber-600 font-mono">(${it[1]})</span></div>`).join('')
+: `<div class="text-slate-400 italic text-[10px]">-</div>`;
 }
 const countCaptionEl = document.getElementById('salesTrendMenuCountCaption');
 if (countCaptionEl) {
@@ -8933,16 +9899,15 @@ function updateHeaderMetrics() {
 const sm = ShiftEngine.getCurrentShiftMetrics();
 const cashTotal = sm.cashSales;
 const qrisTotal = sm.qrisSales;
-const openTabSum = appState.orders
-.filter(o => o.paymentStatus === 'OPEN TAB' && o.status !== 'BATAL')
-.reduce((sum, o) => sum + (Number(o.totalPrice) || 0), 0);
-const piutangSum = appState.piutangAktif.reduce((sum, p) => sum + Number(p.total_tagihan || 0), 0);
 const occupiedTables = new Set();
 (appState.orders || []).forEach(o => {
 if (o && isPhysicalTableLocation(o.location) && typeof isOrderTableActive === 'function' && isOrderTableActive(o, o.location)) {
 occupiedTables.add(o.location);
 }
 });
+const physicalTableTotal = (typeof TABLE_CONFIG_LIST !== 'undefined' && Array.isArray(TABLE_CONFIG_LIST))
+? TABLE_CONFIG_LIST.filter(t => t && (t.type === 'MEJA' || (!t.type && String(t.name || '').startsWith('Meja ')))).length || 11
+: 11;
 const setElText = (id, text) => {
 const el = document.getElementById(id);
 if (el) el.textContent = text;
@@ -8954,83 +9919,63 @@ animateMoneyElement('metricQris', qrisTotal);
 setElText('metricCash', formatRupiah(cashTotal));
 setElText('metricQris', formatRupiah(qrisTotal));
 }
-setElText('metricCashMobile', formatRupiah(cashTotal));
-setElText('metricQrisMobile', formatRupiah(qrisTotal));
-setElText('metricTables', `${occupiedTables.size} / 11`);
-setElText('badgeRadarOccupied', `${occupiedTables.size}/11`);
+setElText('badgeRadarOccupied', `${occupiedTables.size}/${physicalTableTotal}`);
 updateModernDashboard(sm);
 const pendingCount = appState.orders.filter(o => o.status === 'MENUNGGU KONFIRMASI').length;
-const activeKdsCount = appState.orders.filter(o => o.status === 'DIPROSES' || o.status === 'SIAP SAJI').length;
+const procOnlyCount = appState.orders.filter(o => o.status === 'DIPROSES').length;
+const readyOnlyCount = appState.orders.filter(o => o.status === 'SIAP SAJI').length;
+const activeKdsCount = procOnlyCount + readyOnlyCount;
 const bPending = document.getElementById('badgePendingKasir');
 if (bPending) {
 bPending.textContent = pendingCount;
-if (pendingCount > 0) {
-bPending.classList.remove('hidden');
-} else {
-bPending.classList.add('hidden');
-}
+bPending.classList.toggle('hidden', pendingCount === 0);
 }
 const bActiveKds = document.getElementById('badgeActiveKds');
 if (bActiveKds) {
 bActiveKds.textContent = activeKdsCount;
-if (activeKdsCount > 0) {
-bActiveKds.classList.remove('hidden');
-} else {
-bActiveKds.classList.add('hidden');
-}
+bActiveKds.classList.toggle('hidden', activeKdsCount === 0);
 }
 setElText('badgeKasbonCount', appState.piutangAktif.length);
 setElText('badgeHistoryCount', appState.orders.length);
 setElText('tabCountPending', pendingCount);
+setElText('tabCountProcessing', procOnlyCount);
+setElText('tabCountReady', readyOnlyCount);
 const tabOpen = document.getElementById('tabCountOpenTab');
 if (tabOpen) {
 const openTabLocCount = new Set(appState.orders.filter(o => o.paymentStatus === 'OPEN TAB' && o.status !== 'BATAL').map(o => o.location)).size;
 tabOpen.textContent = openTabLocCount;
 }
-setElText('tabCountProcessing', activeKdsCount);
-setElText('metricUnpaidMobile', formatRupiah(openTabSum + piutangSum));
 }
 let currentKanbanTabletView = 'all';
 function setKanbanTabletView(view) {
 currentKanbanTabletView = view;
 const col1 = document.getElementById('kanbanColPending');
-const col2 = document.getElementById('kanbanColOpenTab');
-const col3 = document.getElementById('kanbanColProcessing');
+const col2 = document.getElementById('kanbanColProcessing');
+const col3 = document.getElementById('kanbanColReady');
+const col4 = document.getElementById('kanbanColOpenTab');
 const btnAll = document.getElementById('tabKanbanAll');
 const btnCol1 = document.getElementById('tabKanbanCol1');
 const btnCol2 = document.getElementById('tabKanbanCol2');
 const btnCol3 = document.getElementById('tabKanbanCol3');
-const activeClass = 'flex-1 py-2 px-3 rounded-xl bg-captain-navy text-white text-center transition shadow-xs';
+const btnCol4 = document.getElementById('tabKanbanCol4');
+const activeClass = 'flex-1 py-2 px-3 rounded-xl bg-captain-navy text-white text-center transition shadow-xs whitespace-nowrap';
 const inactiveClass = 'flex-1 py-2 px-2 rounded-xl text-slate-600 hover:text-captain-navy text-center transition whitespace-nowrap';
 if (btnAll) btnAll.className = view === 'all' ? activeClass : inactiveClass;
 if (btnCol1) btnCol1.className = view === 'col1' ? activeClass : inactiveClass;
 if (btnCol2) btnCol2.className = view === 'col2' ? activeClass : inactiveClass;
 if (btnCol3) btnCol3.className = view === 'col3' ? activeClass : inactiveClass;
-if (col1 && col2 && col3) {
-if (view === 'all') {
-col1.classList.remove('hidden');
-col2.classList.remove('hidden');
-col3.classList.remove('hidden');
-} else if (view === 'col1') {
-col1.classList.remove('hidden');
-col2.classList.add('hidden');
-col3.classList.add('hidden');
-} else if (view === 'col2') {
-col1.classList.add('hidden');
-col2.classList.remove('hidden');
-col3.classList.add('hidden');
-} else if (view === 'col3') {
-col1.classList.add('hidden');
-col2.classList.add('hidden');
-col3.classList.remove('hidden');
-}
-}
+if (btnCol4) btnCol4.className = view === 'col4' ? activeClass : inactiveClass;
+if (col1) col1.classList.toggle('hidden', view !== 'all' && view !== 'col1');
+if (col2) col2.classList.toggle('hidden', view !== 'all' && view !== 'col2');
+if (col3) col3.classList.toggle('hidden', view !== 'all' && view !== 'col3');
+if (col4) col4.classList.toggle('hidden', view !== 'all' && view !== 'col4');
 }
 window.addEventListener('resize', () => {
-if (window.innerWidth >= 1024) {
+if (window.innerWidth >= 1280) {
 document.getElementById('kanbanColPending')?.classList.remove('hidden');
-document.getElementById('kanbanColOpenTab')?.classList.remove('hidden');
 document.getElementById('kanbanColProcessing')?.classList.remove('hidden');
+document.getElementById('kanbanColReady')?.classList.remove('hidden');
+document.getElementById('kanbanColOpenTab')?.classList.remove('hidden');
 } else {
 setKanbanTabletView(currentKanbanTabletView);
 }
@@ -9108,6 +10053,105 @@ o => [o.status, o.paymentStatus, o.selectedAuth || o.paymentMethod, o.customerNa
 renderPendingCardHtml,
 '<div class="modern-card p-8 text-center text-slate-400 text-xs rounded-2xl">Tidak ada antrean pesanan web yang menunggu konfirmasi.</div>'
 );
+const processingOrders = appState.orders
+.filter(o => o.status === 'DIPROSES' && matchQuery(o))
+.sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+const cntProcEl = document.getElementById('countColProcessing');
+if (cntProcEl) cntProcEl.textContent = processingOrders.length;
+const colProcEl = document.getElementById('listColProcessing');
+const readyOrders = appState.orders
+.filter(o => o.status === 'SIAP SAJI' && matchQuery(o))
+.sort((a, b) => (a.createdAtMs || 0) - (b.createdAtMs || 0));
+const cntReadyEl = document.getElementById('countColReady');
+if (cntReadyEl) cntReadyEl.textContent = readyOrders.length;
+const colReadyEl = document.getElementById('listColReady');
+const renderProcOrReadyCardHtml = (o) => {
+const isReady = o.status === 'SIAP SAJI';
+const mins = getElapsedMinutes(o.createdAtMs);
+const isLate = !isReady && mins >= 10;
+return `
+            <div class="modern-card p-3.5 rounded-3xl border ${isLate ? 'border-rose-400 bg-rose-50/20' : (isReady ? 'border-emerald-300 bg-emerald-50/20 shadow-md' : 'border-slate-100 bg-white shadow-sm')} space-y-2.5">
+              <div class="flex items-start justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-blue-50 text-blue-700">${escapeHtml(o.location)}</span>
+                    <span class="font-mono text-[11px] text-slate-400">#${escapeHtml(String(o.orderId).slice(-6))}</span>
+                    ${o.syncStatus === 'pending' ? '<span class="px-1.5 py-0.5 rounded-md text-[10px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-300">⏳ Lokal</span>' : ''}
+                  </div>
+                  <h4 class="font-heading font-extrabold text-sm text-captain-navy mt-1 truncate">${escapeHtml(o.customerName)}</h4>
+                </div>
+                <span ${isReady ? '' : `data-kanban-elapsed="1" data-created-ms="${o.createdAtMs || 0}" data-prefix="⚙️ " data-suffix="m"`} class="px-2 py-0.5 rounded-full text-[11px] font-mono font-extrabold shrink-0 ${isReady ? 'bg-emerald-500 text-white' : (isLate ? 'bg-rose-600 text-white' : 'bg-cyan-100 text-cyan-900')}">
+                  ${isReady ? '🔔 SIAP' : `⚙️ ${mins}m`}
+                </span>
+              </div>
+              <ul class="space-y-1 text-xs border-y border-slate-100 py-2">
+                ${o.items.map(it => `
+                  <li class="flex items-start justify-between gap-2">
+                    <span class="${it.done ? 'line-through text-slate-400' : 'text-slate-700 font-medium'} min-w-0">
+                      <strong class="font-mono">${it.qty}x</strong> ${escapeHtml(it.name)}
+                      ${it.options ? `<span class="text-[10px] text-blue-700 font-medium">(${escapeHtml(it.options)})</span>` : ''}
+                      ${it.note ? `<span class="text-[10px] text-amber-700 font-mono">(${escapeHtml(it.note)})</span>` : ''}
+                    </span>
+                    <span class="text-xs shrink-0">${it.done ? '✅' : '⏳'}</span>
+                  </li>
+                `).join('')}
+              </ul>
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-[11px] font-mono">
+                  <span class="text-slate-500 font-medium">Progres Barista:</span>
+                  <span class="font-bold ${o.items.filter(it => it.done).length === o.items.length ? 'text-emerald-600' : 'text-cyan-800'}">
+                    ${o.items.filter(it => it.done).length} / ${o.items.length}
+                  </span>
+                </div>
+                <div class="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
+                  <div class="bg-cyan-500 h-full" style="width: ${Math.round((o.items.filter(it => it.done).length / (o.items.length || 1)) * 100)}%"></div>
+                </div>
+              </div>
+              <div class="flex items-center justify-between pt-1 gap-1.5 flex-wrap">
+                <span class="text-[11px] font-mono font-bold ${o.paymentStatus === 'LUNAS' ? 'text-emerald-600' : 'text-amber-600'}">
+                  ${escapeHtml(o.paymentStatus)} (${escapeHtml(o.paymentMethod)})
+                </span>
+                <div class="flex items-center gap-1">
+                  <button onclick="ThermalPrinterEngine.printCustomerReceiptById('${escapeHtml(o.orderId)}')" title="Cetak Struk" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition shadow-2xs">
+                    🖨️
+                  </button>
+                  <button onclick="promptVoidOrder('${escapeHtml(o.orderId)}')" title="Void Tiket (Perlu PIN)" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold transition">
+                    🗑️
+                  </button>
+                  ${isReady ? `
+                    <button onclick="updateProductionStatus('${escapeHtml(o.orderId)}', 'SELESAI')" class="py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-heading font-extrabold text-xs uppercase shadow-xs transition">
+                      🏃 Diantar
+                    </button>
+                  ` : `
+                    <button onclick="updateProductionStatus('${escapeHtml(o.orderId)}', 'SIAP SAJI')" class="py-1.5 px-2.5 rounded-xl bg-slate-100 hover:bg-cyan-100 text-captain-navy font-heading font-bold text-xs uppercase transition">
+                      🔔 Siap Saji
+                    </button>
+                  `}
+                </div>
+              </div>
+            </div>
+          `;
+};
+if (colProcEl) {
+DomPatcher.patchKeyedList(
+colProcEl,
+processingOrders,
+o => o.orderId,
+o => [o.orderId, o.status, o.paymentStatus, o.paymentMethod, o.syncStatus, getElapsedMinutes(o.createdAtMs) >= 10 ? 1 : 0, (o.items || []).map(i => (i.done ? '1' : '0')).join('')].join('|'),
+renderProcOrReadyCardHtml,
+'<div class="modern-card p-8 text-center text-slate-400 text-xs rounded-2xl">Belum ada racikan aktif di bar.</div>'
+);
+}
+if (colReadyEl) {
+DomPatcher.patchKeyedList(
+colReadyEl,
+readyOrders,
+o => o.orderId,
+o => [o.orderId, o.status, o.paymentStatus, o.paymentMethod, o.syncStatus, (o.items || []).map(i => (i.done ? '1' : '0')).join('')].join('|'),
+renderProcOrReadyCardHtml,
+'<div class="modern-card p-8 text-center text-slate-400 text-xs rounded-2xl">Belum ada pesanan siap antar.</div>'
+);
+}
 const openTabOrders = appState.orders.filter(o => o.paymentStatus === 'OPEN TAB' && o.status !== 'BATAL' && matchQuery(o));
 const groupedByLocation = {};
 openTabOrders.forEach(o => {
@@ -9120,47 +10164,54 @@ const colOpenTabEl = document.getElementById('listColOpenTab');
 const renderOpenTabCardHtml = (loc) => {
 const rounds = groupedByLocation[loc].sort((a, b) => (a.round || 1) - (b.round || 1));
 const totalTableBill = rounds.reduce((sum, r) => sum + (Number(r.totalPrice) || 0), 0);
-const customerName = rounds[0].customerName;
-const safeCustomer = String(customerName).replace(/'/g, "\\'");
+const uniqueGuests = [...new Set(rounds.map(r => String(r.customerName || '').trim()).filter(Boolean))].join(', ') || 'Tamu';
+const safeCustomer = String(rounds[0].customerName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+const safeLoc = String(loc).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+const statusBadgeCls = (st) => {
+if (st === 'SIAP SAJI') return 'bg-emerald-50 text-emerald-700 border-emerald-200';
+if (st === 'SELESAI') return 'bg-slate-100 text-slate-700 border-slate-200';
+if (st === 'MENUNGGU KONFIRMASI') return 'bg-pink-50 text-pink-700 border-pink-200';
+return 'bg-cyan-50 text-cyan-700 border-cyan-200';
+};
 return `
-            <div class="modern-card p-4 rounded-3xl border border-slate-100 border-l-4 border-l-amber-500 bg-white shadow-sm space-y-3">
+            <div class="modern-card p-3.5 rounded-3xl border border-slate-100 border-l-4 border-l-amber-500 bg-white shadow-sm space-y-3">
               <div class="flex items-start justify-between gap-2">
-                <div>
+                <div class="min-w-0">
                   <div class="flex items-center gap-2">
                     <span class="px-2.5 py-0.5 rounded-full text-xs font-mono font-extrabold bg-amber-500 text-white">${escapeHtml(loc)}</span>
                     <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-200">
-                      ${rounds.length} Ronde
+                      ${rounds.length} Tiket
                     </span>
                   </div>
-                  <h3 class="font-heading font-extrabold text-base text-captain-navy mt-1">${escapeHtml(customerName)}</h3>
+                  <h3 class="font-heading font-extrabold text-sm text-captain-navy mt-1 truncate" title="${escapeHtml(uniqueGuests)}">${escapeHtml(uniqueGuests)}</h3>
                 </div>
               </div>
               <div class="space-y-2 border-y border-slate-100 py-2.5">
                 ${rounds.map((r, idx) => `
                   <div class="p-2 rounded-xl bg-slate-50 border border-slate-200/70 text-xs">
                     <div class="flex items-center justify-between mb-1">
-                      <span class="font-mono font-bold text-[11px] text-captain-navy">Ronde ${r.round || (idx + 1)} <span class="text-slate-400">(#${escapeHtml(r.orderId)})</span></span>
+                      <span class="font-mono font-bold text-[11px] text-captain-navy">R${r.round || (idx + 1)} <span class="text-slate-400">(#${escapeHtml(String(r.orderId).slice(-6))})</span></span>
                       <div class="flex items-center gap-1.5">
-                        <span class="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold border bg-cyan-50 text-cyan-700 border-cyan-200">${escapeHtml(r.status)}</span>
+                        <span class="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold border ${statusBadgeCls(r.status)}">${escapeHtml(r.status)}</span>
                         <button onclick="promptVoidOrder('${escapeHtml(r.orderId)}')" title="Void Tiket Ronde Ini" class="text-[10px] text-rose-500 hover:underline font-bold">🗑️</button>
                       </div>
                     </div>
                     <ul class="space-y-0.5 text-slate-600 text-[11px]">
-                      ${r.items.map(it => `<li>• ${it.qty}x ${escapeHtml(it.name)}</li>`).join('')}
+                      ${r.items.map(it => `<li>• ${it.qty}x ${escapeHtml(it.name)}${it.options ? ` <span class="text-blue-700">(${escapeHtml(it.options)})</span>` : ''}${it.note ? ` <span class="text-amber-700 italic">[${escapeHtml(it.note)}]</span>` : ''}</li>`).join('')}
                     </ul>
                   </div>
                 `).join('')}
               </div>
               <div class="flex items-center justify-between">
                 <span class="text-xs font-bold text-slate-500">Total Tagihan</span>
-                <span class="font-mono font-black text-lg text-captain-pink">${formatRupiah(totalTableBill)}</span>
+                <span class="font-mono font-black text-base text-captain-pink">${formatRupiah(totalTableBill)}</span>
               </div>
               <div class="grid grid-cols-2 gap-2 pt-1">
-                <button onclick="openPosModal('${loc}', '${safeCustomer}')" class="py-2.5 px-3 rounded-2xl bg-slate-100 hover:bg-blue-50 text-slate-800 hover:text-blue-600 border border-slate-200 font-semibold text-xs transition active:scale-95 flex items-center justify-center gap-1">
-                  <span>+</span> <span>Tambah menu</span>
+                <button onclick="openPosModal('${safeLoc}', '${safeCustomer}')" class="py-2 px-2.5 rounded-2xl bg-slate-100 hover:bg-blue-50 text-slate-800 hover:text-blue-600 border border-slate-200 font-semibold text-xs transition active:scale-95 flex items-center justify-center gap-1">
+                  <span>+</span> <span>Tambah</span>
                 </button>
-                <button onclick="openCheckoutTabModal('${loc}')" class="py-2.5 px-3 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-sm hover:shadow transition active:scale-95 flex items-center justify-center gap-1">
-                  <span>💳</span> <span>Selesaikan & bayar</span>
+                <button onclick="openCheckoutTabModal('${safeLoc}')" class="py-2 px-2.5 rounded-2xl bg-blue-600 hover:bg-blue-700 text-white font-semibold text-xs shadow-sm hover:shadow transition active:scale-95 flex items-center justify-center gap-1">
+                  <span>💳</span> <span>Bayar</span>
                 </button>
               </div>
             </div>
@@ -9170,123 +10221,21 @@ DomPatcher.patchKeyedList(
 colOpenTabEl,
 tableKeys,
 loc => loc,
-loc => groupedByLocation[loc].map(r => `${r.orderId}@${r.status}@${r.totalPrice}@${(r.items || []).length}`).join(','),
+loc => groupedByLocation[loc].map(r => `${r.orderId}@${r.status}@${r.totalPrice}@${r.customerName}@${(r.items || []).length}`).join(','),
 renderOpenTabCardHtml,
 '<div class="modern-card p-8 text-center text-slate-400 text-xs rounded-2xl">Belum ada meja berstatus Open Tab aktif.</div>'
 );
-const activeBarOrders = appState.orders
-.filter(o => (o.status === 'DIPROSES' || o.status === 'SIAP SAJI') && matchQuery(o))
-.sort((a, b) => {
-if (a.status === 'SIAP SAJI' && b.status !== 'SIAP SAJI') return -1;
-if (a.status !== 'SIAP SAJI' && b.status === 'SIAP SAJI') return 1;
-if (a.isRushPriority && !b.isRushPriority) return -1;
-if (!a.isRushPriority && b.isRushPriority) return 1;
-return (a.createdAtMs || 0) - (b.createdAtMs || 0);
-});
-document.getElementById('countColProcessing').textContent = activeBarOrders.length;
-const colProcEl = document.getElementById('listColProcessing');
-const renderProcCardHtml = (o) => {
-const isReady = o.status === 'SIAP SAJI';
-const isRush = Boolean(o.isRushPriority);
-const mins = getElapsedMinutes(o.createdAtMs);
-return `
-            <div onpointerdown="GestureEngine.onPointerDown(event, '${escapeHtml(o.orderId)}', '${isReady ? 'SELESAI' : 'SIAP SAJI'}')"
-                 onpointermove="GestureEngine.onPointerMove(event)"
-                 onpointerup="GestureEngine.onPointerUp(event)"
-                 onpointercancel="GestureEngine.onPointerCancel(event)"
-                 class="modern-card p-4 rounded-3xl border border-slate-100 ${isRush ? 'card-rush-priority' : ''} ${isReady ? 'border-emerald-200 bg-emerald-50/20 shadow-md' : 'bg-white shadow-sm'} space-y-2.5 transition-transform">
-              <div class="flex items-start justify-between gap-2">
-                <div>
-                  <div class="flex flex-wrap items-center gap-1.5">
-                    <span class="px-3 py-1 rounded-full text-xs font-semibold bg-blue-50 text-blue-700">${escapeHtml(o.location)}</span>
-                    <span class="font-mono text-xs text-slate-400">#${escapeHtml(o.orderId)}</span>
-                    ${isRush ? '<span class="px-2 py-0.5 rounded-full text-[10px] font-mono font-extrabold bg-gradient-to-r from-amber-500 to-pink-600 text-white shadow-2xs animate-pulse">🔥 RUSH VIP</span>' : ''}
-                    ${o.syncStatus === 'pending' ? '<span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-amber-50 text-amber-800 border border-amber-300">⏳ Belum Sinkron</span>' : ''}
-                  </div>
-                  <h4 class="font-heading font-extrabold text-sm text-captain-navy mt-1">${escapeHtml(o.customerName)}</h4>
-                </div>
-                <div class="flex items-center gap-1">
-                  <button type="button" onclick="toggleOrderRushPriority('${escapeHtml(o.orderId)}')" title="Prioritas Rush / VIP (Atau Tahan Kartu 0.7 Detik)" class="px-2 py-0.5 rounded-full text-[11px] font-bold transition ${isRush ? 'bg-amber-500 text-white shadow-xs' : 'bg-slate-100 text-slate-500 hover:bg-amber-100 hover:text-amber-800'}">🔥</button>
-                  <span ${isReady ? '' : `data-kanban-elapsed="1" data-created-ms="${o.createdAtMs || 0}" data-prefix="⚙️ DIRACIK (" data-suffix="m)"`} class="px-2.5 py-0.5 rounded-full text-[11px] font-mono font-extrabold ${isReady ? 'bg-emerald-500 text-white' : 'bg-cyan-100 text-cyan-900'}">
-                    ${isReady ? '🔔 SIAP SAJI' : `⚙️ DIRACIK (${mins}m)`}
-                  </span>
-                </div>
-              </div>
-              <ul class="space-y-1 text-xs border-y border-slate-100 py-2">
-                ${o.items.map(it => `
-                  <li class="flex items-center justify-between">
-                    <span class="${it.done ? 'line-through text-slate-400' : 'text-slate-700 font-medium'}">
-                      <strong class="font-mono">${it.qty}x</strong> ${escapeHtml(it.name)}
-                      ${it.note ? `<span class="text-[10px] text-amber-700 font-mono">(${escapeHtml(it.note)})</span>` : ''}
-                    </span>
-                    <span class="text-xs">${it.done ? '✅' : '⏳'}</span>
-                  </li>
-                `).join('')}
-              </ul>
-              <!-- FASE 3: Progress Bar Seduh Barista di Kasir -->
-              <div class="space-y-1">
-                <div class="flex items-center justify-between text-[11px] font-mono">
-                  <span class="text-slate-500 font-medium">Progres Barista:</span>
-                  <span class="font-bold ${o.items.filter(it => it.done).length === o.items.length ? 'text-emerald-600' : 'text-cyan-800'}">
-                    ${o.items.filter(it => it.done).length} / ${o.items.length} Selesai
-                  </span>
-                </div>
-                <div class="w-full bg-slate-100 h-1.5 rounded-full overflow-hidden">
-                  <div class="bg-cyan-500 h-full transition-all duration-300" style="width: ${Math.round((o.items.filter(it => it.done).length / (o.items.length || 1)) * 100)}%"></div>
-                </div>
-              </div>
-              <div class="flex items-center justify-between pt-1 gap-2">
-                <span class="text-[11px] font-mono font-bold ${o.paymentStatus === 'LUNAS' ? 'text-emerald-600' : 'text-amber-600'}">
-                  ${o.paymentStatus} (${o.paymentMethod})
-                </span>
-                <div class="flex items-center gap-1.5">
-                  <button onclick="ThermalPrinterEngine.printCustomerReceiptById('${o.orderId}')" title="Cetak Struk" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition shadow-2xs">
-                    🖨️
-                  </button>
-                  <button onclick="ThermalPrinterEngine.printBaristaCheckerById('${o.orderId}')" title="Cetak Checker Barista" class="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold transition shadow-2xs">
-                    🎫
-                  </button>
-                  <button onclick="promptVoidOrder('${o.orderId}')" title="Void Tiket (Perlu PIN)" class="px-2 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 text-xs font-bold transition">
-                    🗑️ Void
-                  </button>
-                  ${isReady ? `
-                    <button onclick="updateProductionStatus('${o.orderId}', 'SELESAI')" class="py-2 px-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white font-heading font-extrabold text-xs uppercase tracking-wider shadow-xs transition">
-                      🏃 Selesai Diantar
-                    </button>
-                  ` : `
-                    <button onclick="updateProductionStatus('${o.orderId}', 'SIAP SAJI')" class="py-1.5 px-3 rounded-xl bg-slate-100 hover:bg-cyan-100 text-captain-navy font-heading font-bold text-xs uppercase transition">
-                      Tandai Siap Saji
-                    </button>
-                  `}
-                </div>
-              </div>
-            </div>
-          `;
-};
-DomPatcher.patchKeyedList(
-colProcEl,
-activeBarOrders,
-o => o.orderId,
-o => [o.orderId, o.status, o.paymentStatus, o.paymentMethod, Boolean(o.isRushPriority), o.syncStatus, (o.items || []).map(i => (i.done ? '1' : '0')).join('')].join('|'),
-renderProcCardHtml,
-'<div class="modern-card p-8 text-center text-slate-400 text-xs rounded-2xl">Semua racikan telah selesai disajikan.</div>'
-);
-if (typeof renderRadarFloorMap === 'function' && (typeof currentCashierMainView === 'undefined' || currentCashierMainView === 'radar')) {
-if (typeof currentTableDetailLoc !== 'undefined' && currentTableDetailLoc && typeof renderTableDetail === 'function') renderTableDetail();
-renderRadarFloorMap();
-}
 }
 function setKdsFilter(filterVal) {
 kdsFilter = filterVal;
-document.getElementById('kdsFilterAll').className = filterVal === 'ALL'
-? 'px-3 py-1.5 rounded-lg bg-captain-cyan text-captain-navy transition'
-: 'px-3 py-1.5 rounded-lg text-slate-300 hover:text-white transition';
-document.getElementById('kdsFilterProcess').className = filterVal === 'DIPROSES'
-? 'px-3 py-1.5 rounded-lg bg-captain-cyan text-captain-navy transition'
-: 'px-3 py-1.5 rounded-lg text-slate-300 hover:text-white transition';
-document.getElementById('kdsFilterReady').className = filterVal === 'SIAP SAJI'
-? 'px-3 py-1.5 rounded-lg bg-captain-cyan text-captain-navy transition'
-: 'px-3 py-1.5 rounded-lg text-slate-300 hover:text-white transition';
+const activeKdsCls = 'px-3.5 py-2 rounded-xl bg-white text-blue-700 font-semibold text-xs shadow-sm transition active:scale-95';
+const idleKdsCls = 'px-3.5 py-2 rounded-xl text-white/80 hover:text-white font-medium text-xs transition active:scale-95';
+const elAll = document.getElementById('kdsFilterAll');
+const elProc = document.getElementById('kdsFilterProcess');
+const elReady = document.getElementById('kdsFilterReady');
+if (elAll) elAll.className = filterVal === 'ALL' ? activeKdsCls : idleKdsCls;
+if (elProc) elProc.className = filterVal === 'DIPROSES' ? activeKdsCls : idleKdsCls;
+if (elReady) elReady.className = filterVal === 'SIAP SAJI' ? activeKdsCls : idleKdsCls;
 renderBaristaKds();
 }
 function toggleBaristaViewOnly() {
@@ -9349,10 +10298,6 @@ const displayLocation = escapeHtml(o.location || 'Pesanan');
 const isAlarmRingingForThis = (typeof OverdueAlarmEngine !== 'undefined') && OverdueAlarmEngine.isRinging && OverdueAlarmEngine.activeOrderId === o.orderId;
 return `
           <div data-kds-order="${escapeHtml(o.orderId)}" data-kds-tier="${slaTier}"
-               onpointerdown="GestureEngine.onPointerDown(event, '${escapeHtml(o.orderId)}', '${isReady ? 'SELESAI' : 'SIAP SAJI'}')"
-               onpointermove="GestureEngine.onPointerMove(event)"
-               onpointerup="GestureEngine.onPointerUp(event)"
-               onpointercancel="GestureEngine.onPointerCancel(event)"
                class="modern-card rounded-3xl border ${cardBorder} overflow-hidden flex flex-col justify-between transition-all duration-200 shadow-sm hover:shadow-md bg-white">
             <div>
               <!-- Header Kartu KDS: Tema Today's Info (Gradien Royal Blue, Pill Badges, Plus Jakarta Sans) -->
@@ -9544,8 +10489,9 @@ return;
 }
 container.innerHTML = groups.map(g => {
 const isSelected = g.customerName === piutangState.selectedCustomer;
+const safeCustAttr = String(g.customerName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;');
 return `
-          <div onclick="selectPiutangCustomer('${escapeHtml(g.customerName)}')" class="p-3 rounded-xl border transition-all cursor-pointer ${
+          <div onclick="selectPiutangCustomer('${safeCustAttr}')" class="p-3 rounded-xl border transition-all cursor-pointer ${
 isSelected
 ? 'bg-blue-50/70 border-blue-400 shadow-xs ring-1 ring-blue-300'
 : 'bg-white border-slate-200 hover:border-slate-300 hover:bg-slate-50/60'
@@ -9565,7 +10511,7 @@ isSelected
               <div class="text-right shrink-0">
                 <span class="font-bold text-xs text-[#FF007F] font-mono">${formatRupiah(g.totalDebt)}</span>
                 <div class="mt-1">
-                  <button type="button" onclick="event.stopPropagation(); sendCustomerWhatsAppReminder('${escapeHtml(g.customerName)}')" class="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-semibold border border-emerald-200 inline-flex items-center gap-0.5 transition active:scale-95" title="Kirim reminder WhatsApp">
+                  <button type="button" onclick="event.stopPropagation(); sendCustomerWhatsAppReminder('${safeCustAttr}')" class="px-2 py-0.5 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 text-[10px] font-semibold border border-emerald-200 inline-flex items-center gap-0.5 transition active:scale-95" title="Kirim reminder WhatsApp">
                     <span>💬</span> <span>WA</span>
                   </button>
                 </div>
@@ -9621,7 +10567,7 @@ panel.innerHTML = `
             </div>
           </div>
           <div class="flex items-center gap-2">
-            <button type="button" onclick="sendCustomerWhatsAppReminder('${escapeHtml(group.customerName)}')" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1 transition active:scale-95 shadow-2xs">
+            <button type="button" onclick="sendCustomerWhatsAppReminder('${String(group.customerName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;')}')" class="px-2.5 py-1.5 rounded-xl bg-white hover:bg-emerald-50 text-slate-700 hover:text-emerald-700 border border-slate-200 text-xs font-semibold inline-flex items-center gap-1 transition active:scale-95 shadow-2xs">
               <span>💬</span> <span>Kirim Rekap WA</span>
             </button>
             <div class="text-right">
@@ -9738,14 +10684,14 @@ piutangState.settlementMethod === 'Tunai' ? 'bg-emerald-600 text-white shadow-2x
             </div>
           </div>
           ${modeAActive ? `
-            <button type="button" onclick="executeSelectedNotasSettlement('${escapeHtml(group.customerName)}')" ${selectedCount === 0 ? 'disabled' : ''} class="w-full py-2.5 px-4 rounded-xl font-bold text-xs text-white shadow-md transition active:scale-98 flex items-center justify-center gap-2 ${
+            <button type="button" onclick="executeSelectedNotasSettlement('${String(group.customerName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;')}')" ${selectedCount === 0 ? 'disabled' : ''} class="w-full py-2.5 px-4 rounded-xl font-bold text-xs text-white shadow-md transition active:scale-98 flex items-center justify-center gap-2 ${
 selectedCount > 0 ? 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer' : 'bg-slate-300 cursor-not-allowed'
 }">
               <span>🖨️</span>
               <span>Lunasi ${selectedCount} Nota Terpilih (${formatRupiah(selectedTotal)}) & Cetak Struk</span>
             </button>
           ` : `
-            <button type="button" onclick="executePartialNominalSettlement('${escapeHtml(group.customerName)}')" ${(piutangState.partialPayAmount || 0) <= 0 ? 'disabled' : ''} class="w-full py-2.5 px-4 rounded-xl font-bold text-xs text-white shadow-md transition active:scale-98 flex items-center justify-center gap-2 ${
+            <button type="button" onclick="executePartialNominalSettlement('${String(group.customerName || '').replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/"/g, '&quot;')}')" ${(piutangState.partialPayAmount || 0) <= 0 ? 'disabled' : ''} class="w-full py-2.5 px-4 rounded-xl font-bold text-xs text-white shadow-md transition active:scale-98 flex items-center justify-center gap-2 ${
 (piutangState.partialPayAmount || 0) > 0 ? 'bg-emerald-600 hover:bg-emerald-700 cursor-pointer' : 'bg-slate-300 cursor-not-allowed'
 }">
               <span>🖨️</span>
@@ -10023,12 +10969,17 @@ const isKiosk = urlParams.get('kiosk') === '1' || urlParams.get('kiosk') === 'tr
 if (modeParam === 'kds' || modeParam === 'barista') {
 switchRole('barista');
 if (isKiosk) {
-document.getElementById('btnRoleKasir')?.parentElement?.classList.add('hidden');
+document.getElementById('pillNavKasir')?.parentElement?.classList.add('hidden');
+}
+} else if (modeParam === 'radar') {
+switchRole('radar');
+if (isKiosk) {
+document.getElementById('pillNavKasir')?.parentElement?.classList.add('hidden');
 }
 } else if (modeParam === 'kasir' || modeParam === 'cashier') {
 switchRole('kasir');
 if (isKiosk) {
-document.getElementById('btnRoleBarista')?.parentElement?.classList.add('hidden');
+document.getElementById('pillNavKasir')?.parentElement?.classList.add('hidden');
 }
 }
 const cachedMenu = await PosIDB.getAll('menu');
@@ -10037,11 +10988,24 @@ MENU_CATALOG = cachedMenu.map(m => Object.assign({}, m, { is_available: m.is_ava
 }
 const idbOrders = await PosIDB.getAll('orders');
 if (Array.isArray(idbOrders) && idbOrders.length > 0) {
-appState.orders = idbOrders;
+appState.orders = idbOrders.sort((a, b) => (Number(b.createdAtMs) || 0) - (Number(a.createdAtMs) || 0));
 }
 const idbPiutang = await PosIDB.getAll('piutang_aktif');
 if (Array.isArray(idbPiutang) && idbPiutang.length > 0) {
 appState.piutangAktif = idbPiutang;
+}
+try {
+const idbArsip = await PosIDB.getAll('piutang_arsip');
+if (Array.isArray(idbArsip) && idbArsip.length > 0) {
+appState.piutangArsip = idbArsip;
+}
+const idbPriv = await PosIDB.getAll('privileges');
+if (Array.isArray(idbPriv) && idbPriv.length > 0) {
+appState.privileges = idbPriv;
+}
+} catch (_) {}
+if (typeof SyncQueue.recoverPendingFromAppState === 'function') {
+await SyncQueue.recoverPendingFromAppState();
 }
 SyncQueue.updateSyncBadge();
 renderAll();
@@ -10082,28 +11046,8 @@ startAdaptivePollLoop();
 };
 let currentCashierMainView = 'kanban'; 
 function switchCashierMainView(mode) {
-currentCashierMainView = (mode === 'radar') ? 'radar' : 'kanban';
-const radarSec = document.getElementById('radarFloorMapSection');
-const kanbanGrid = document.getElementById('cashierKanbanGrid');
-const mobileTabs = document.getElementById('kanbanMobileTabSwitcher');
-const btnKanban = document.getElementById('btnCashierViewKanban');
-const btnRadar = document.getElementById('btnCashierViewRadar');
 triggerHaptic(15);
-if (currentCashierMainView === 'radar') {
-if (radarSec) radarSec.classList.remove('hidden');
-if (kanbanGrid) kanbanGrid.classList.add('hidden');
-if (mobileTabs) mobileTabs.classList.add('hidden');
-if (btnRadar) btnRadar.className = 'px-3 py-1.5 rounded-lg bg-blue-600 text-white shadow-2xs transition flex items-center gap-1.5';
-if (btnKanban) btnKanban.className = 'px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5';
-renderRadarFloorMap();
-} else {
-if (radarSec) radarSec.classList.add('hidden');
-if (kanbanGrid) kanbanGrid.classList.remove('hidden');
-if (mobileTabs) mobileTabs.classList.remove('hidden');
-if (btnKanban) btnKanban.className = 'px-3 py-1.5 rounded-lg bg-slate-900 text-white shadow-2xs transition flex items-center gap-1.5';
-if (btnRadar) btnRadar.className = 'px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 transition flex items-center gap-1.5';
-renderCashierKanban();
-}
+switchRole(mode === 'radar' ? 'radar' : 'kasir');
 }
 let currentTableDetailLoc = null;
 function openTableDetail(loc) {
@@ -10133,7 +11077,8 @@ const oldestMs = Math.min(...orders.map(o => Number(o.createdAtMs) || Date.now()
 const mins = getElapsedMinutes(oldestMs);
 const dwell = mins >= 60 ? Math.floor(mins / 60) + 'j ' + (mins % 60) + 'm' : mins + 'm';
 const total = orders.reduce((s, o) => s + (Number(o.totalPrice) || 0), 0);
-const hasOpenTab = orders.some(o => o.paymentStatus === 'OPEN TAB' || o.paymentStatus === 'BELUM LUNAS');
+const hasOpenTab = orders.some(o => o.paymentStatus === 'OPEN TAB');
+const hasPendingWeb = orders.some(o => o.status === 'MENUNGGU KONFIRMASI');
 document.getElementById('tableDetailTitle').textContent = loc;
 document.getElementById('tableDetailCustomer').textContent = '👤 ' + (orders[0].customerName || 'Tamu');
 document.getElementById('tableDetailDwell').textContent = '⏱️ Duduk ' + dwell;
@@ -10185,8 +11130,17 @@ closeModal('modalTableDetail');
 confirmClearTable(loc, orders[0].customerName || 'Tamu', dwell);
 };
 }
-payBtn.classList.toggle('hidden', !hasOpenTab);
+if (hasOpenTab) {
+payBtn.classList.remove('hidden');
+payBtn.innerHTML = '💳 Bayar';
 payBtn.onclick = () => { closeModal('modalTableDetail'); openCheckoutTabModal(loc); };
+} else if (hasPendingWeb) {
+payBtn.classList.remove('hidden');
+payBtn.innerHTML = '🌐 Proses Web Order';
+payBtn.onclick = () => { closeModal('modalTableDetail'); switchRole('kasir'); };
+} else {
+payBtn.classList.add('hidden');
+}
 }
 function renderRadarFloorMap() {
 const container = document.getElementById('radarFloorMapGrid');
@@ -10204,16 +11158,32 @@ zObj.locations.push(item.name);
 const zones = Array.from(zoneMap.values());
 const buildNodeHtml = (loc) => {
 const activeOrders = (appState.orders || []).filter(o => isOrderTableActive(o, loc));
+const RADAR_SVG_PATHS = {
+billiard: '<rect x="2" y="5" width="20" height="14" rx="2"/><circle cx="8" cy="12" r="2"/><circle cx="15" cy="10" r="1.4"/><circle cx="15" cy="14" r="1.4"/>',
+bar: '<path d="M17 8h1a4 4 0 1 1 0 8h-1"/><path d="M3 8h14v9a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V8z"/><line x1="6" y1="2" x2="6" y2="5"/><line x1="10" y1="2" x2="10" y2="5"/><line x1="14" y1="2" x2="14" y2="5"/>',
+takeaway: '<path d="M6 2L3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 0 1-8 0"/>',
+meja: '<rect x="3" y="8" width="18" height="3.5" rx="1"/><path d="M6 11.5V19"/><path d="M18 11.5V19"/>'
+};
+function renderRadarTableIcon(tType, opts = {}) {
+const upper = String(tType || 'MEJA').toUpperCase();
+const kind = upper === 'BILLIARD' ? 'billiard' : (upper === 'BAR' ? 'bar' : (upper === 'TAKEAWAY' ? 'takeaway' : 'meja'));
+let bg = '#f1f5f9', fg = '#64748b';
+if (opts.isOverdue) { bg = '#fee2e2'; fg = '#dc2626'; }
+else if (opts.hasOpenTab) { bg = '#fef3c7'; fg = '#d97706'; }
+else if (opts.hasPending) { bg = '#dbeafe'; fg = '#2563eb'; }
+else if (!opts.free) { bg = '#dcfce7'; fg = '#059669'; }
+return `<span class="radar-svg-badge" style="background:${bg};color:${fg}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${RADAR_SVG_PATHS[kind]}</svg></span>`;
+}
 if (activeOrders.length === 0) {
 const safeLoc = String(loc).replace(/'/g, "\\'");
 const cfg = TABLE_CONFIG_LIST.find(t => t.name === loc);
 const tType = cfg ? cfg.type : (isTakeawayLocation(loc) ? 'TAKEAWAY' : (String(loc).toLowerCase().includes('bar') ? 'BAR' : 'MEJA'));
-const icon = tType === 'TAKEAWAY' ? '🛍️' : (tType === 'BAR' ? '🍸' : '🪑');
+const icon = renderRadarTableIcon(tType, { free: true });
 return `
             <div onclick="openPosModal('${safeLoc}', '')" class="group cursor-pointer p-2.5 rounded-2xl border-2 border-dashed border-slate-200 hover:border-blue-500 bg-slate-50/60 hover:bg-blue-50/40 transition-all active:scale-95 flex flex-col justify-between min-h-[104px]">
               <div class="flex items-center justify-between">
                 <span class="font-mono font-extrabold text-xs sm:text-sm text-slate-700 group-hover:text-blue-700">${escapeHtml(loc)}</span>
-                <span class="text-base opacity-60 group-hover:opacity-100">${icon}</span>
+                ${icon}
               </div>
               <div class="my-2 text-center">
                 <span class="inline-block px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-slate-200/70 text-slate-600 group-hover:bg-blue-600 group-hover:text-white transition">Tersedia • Tap +Order</span>
@@ -10235,7 +11205,10 @@ activeOrders.every(o => o.status === 'SELESAI' && (o.paymentStatus === 'LUNAS' |
 const timerPool = hasOpenTab ? openTabOrders : activeOrders;
 const oldestMs = Math.min(...timerPool.map(o => Number(o.createdAtMs) || Date.now()));
 const elapsedMins = getElapsedMinutes(oldestMs);
-const isOverdue = hasProcessing && elapsedMins >= 10;
+const processingOrders = activeOrders.filter(o => o.status === 'DIPROSES');
+const procOldestMs = processingOrders.length ? Math.min(...processingOrders.map(o => Number(o.createdAtMs) || Date.now())) : Date.now();
+const procMins = processingOrders.length ? getElapsedMinutes(procOldestMs) : 0;
+const isOverdue = hasProcessing && procMins >= 10;
 let dwellText = elapsedMins + 'm';
 if (elapsedMins >= 60) {
 const h = Math.floor(elapsedMins / 60);
@@ -10264,7 +11237,7 @@ let badgeHtml = `<span class="whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-f
 if (isOverdue) {
 borderClass = 'border-rose-500 bg-rose-50/40';
 pulseClass = 'radar-pulse-rose';
-badgeHtml = `<span class="whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-rose-600 text-white">⚠️ OVERDUE ${elapsedMins}m</span>`;
+badgeHtml = `<span class="whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-rose-600 text-white">⚠️ OVERDUE ${procMins}m</span>`;
 } else if (hasReady) {
 borderClass = 'border-emerald-500 bg-emerald-50/40';
 pulseClass = 'radar-pulse-emerald';
@@ -10276,7 +11249,7 @@ badgeHtml = `<span class="whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-full 
 } else if (hasProcessing) {
 borderClass = 'border-cyan-500 bg-cyan-50/30';
 pulseClass = 'radar-pulse-cyan';
-badgeHtml = `<span class="whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-600 text-white">⚙️ DIRACIK (${elapsedMins}m)</span>`;
+badgeHtml = `<span class="whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-600 text-white">⚙️ DIRACIK (${procMins}m)</span>`;
 } else if (isDineInEnjoying) {
 borderClass = hasKasbonOrder ? 'border-purple-400 bg-purple-50/30' : 'border-indigo-400 bg-indigo-50/30';
 pulseClass = '';
@@ -10285,11 +11258,14 @@ badgeHtml = hasKasbonOrder
 : `<span class="whitespace-nowrap shrink-0 px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-indigo-600 text-white flex items-center gap-1">☕ TAMU DUDUK</span>`;
 }
 const primaryReadyOrder = activeOrders.find(o => o.status === 'SIAP SAJI');
+const cfgOcc = TABLE_CONFIG_LIST.find(t => t.name === loc);
+const tTypeOcc = cfgOcc ? cfgOcc.type : (isTakeawayLocation(loc) ? 'TAKEAWAY' : (String(loc).toLowerCase().includes('bar') ? 'BAR' : 'MEJA'));
+const occIcon = renderRadarTableIcon(tTypeOcc, { isOverdue, hasOpenTab, hasPending: hasPendingWeb });
 return `
           <div class="p-2.5 rounded-2xl border-2 ${borderClass} ${pulseClass} ${hasRush ? 'card-rush-priority' : ''} shadow-xs flex flex-col justify-between min-h-[104px] transition-all">
             <div onclick="openTableDetail('${safeLoc}')" class="cursor-pointer" title="Lihat detail pesanan">
               <div class="flex items-center justify-between gap-1 mb-1">
-                <span class="font-mono font-extrabold text-xs sm:text-sm text-slate-900">${escapeHtml(loc)}</span>
+                <span class="font-mono font-extrabold text-xs sm:text-sm text-slate-900 inline-flex items-center gap-1">${occIcon}${escapeHtml(loc)}</span>
                 ${badgeHtml}
               </div>
               <div class="font-bold text-xs text-slate-800 truncate" title="${escapeHtml(customerName)}">${escapeHtml(customerName)}</div>
@@ -10313,7 +11289,7 @@ return `
                   <span>🏃</span> <span>Antar</span>
                 </button>
               ` : isDineInEnjoying ? `
-                <button type="button" onclick="clearTableByLocation('${safeLoc}')" class="flex-1 py-1 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold transition active:scale-95 flex items-center justify-center gap-1" title="Kosongkan meja (1 klik)">
+                <button type="button" onclick="confirmClearTable('${safeLoc}', '${safeCust}', '${safeDwell}')" class="flex-1 py-1 px-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-[10px] font-bold transition active:scale-95 flex items-center justify-center gap-1" title="Kosongkan meja (dengan konfirmasi)">
                   <span>🧹</span> <span>Kosong</span>
                 </button>
               ` : ''}
@@ -10341,7 +11317,7 @@ DomPatcher.patchHtmlIfChanged(container, radarSig, () => zones.map(z => `
       `).join(''));
 }
 setInterval(() => {
-if (typeof currentCashierMainView !== 'undefined' && currentCashierMainView === 'radar') {
+if (typeof currentRole !== 'undefined' && currentRole === 'radar') {
 renderRadarFloorMap();
 }
 const dm = document.getElementById('modalTableDetail');
@@ -10800,10 +11776,14 @@ this.renderBubble(msg.sender, msg.text, msg.actionButtons, mode);
 list.scrollTop = list.scrollHeight;
 },
 getLiveContext() {
-const todayOrders = appState.orders.filter(o => o.status !== 'BATAL' && isTodayDate(o.timestamp));
-const cashSum = todayOrders.filter(o => o.paymentStatus === 'LUNAS' && o.paymentMethod === 'Tunai').reduce((s, o) => s + (Number(o.totalPrice) || 0), 0);
-const qrisSum = todayOrders.filter(o => o.paymentStatus === 'LUNAS' && o.paymentMethod === 'QRIS').reduce((s, o) => s + (Number(o.totalPrice) || 0), 0);
-const openTabOrders = appState.orders.filter(o => o.paymentStatus === 'OPEN TAB' && o.status !== 'BATAL');
+const sm = (typeof ShiftEngine !== 'undefined' && typeof ShiftEngine.getCurrentShiftMetrics === 'function')
+? ShiftEngine.getCurrentShiftMetrics()
+: null;
+const shiftOrders = sm ? sm.shiftOrders : appState.orders.filter(o => o.status !== 'BATAL' && o.status !== 'KADALUARSA' && isTodayDate(o.timestamp));
+const cashSum = sm ? sm.cashSales : shiftOrders.filter(o => o.paymentStatus === 'LUNAS' && o.paymentMethod === 'Tunai').reduce((s, o) => s + (Number(o.totalPrice) || 0), 0);
+const qrisSum = sm ? sm.qrisSales : shiftOrders.filter(o => o.paymentStatus === 'LUNAS' && o.paymentMethod !== 'Tunai').reduce((s, o) => s + (Number(o.totalPrice) || 0), 0);
+const totalRevenue = sm ? sm.totalRevenue : (cashSum + qrisSum);
+const openTabOrders = appState.orders.filter(o => o.paymentStatus === 'OPEN TAB' && o.status !== 'BATAL' && o.status !== 'KADALUARSA');
 const openTabSum = openTabOrders.reduce((s, o) => s + (Number(o.totalPrice) || 0), 0);
 const overdueOrders = appState.orders.filter(o => o.status === 'DIPROSES' && o.createdAtMs && (Date.now() - o.createdAtMs) > 600000);
 const pendingSyncCount = (SyncQueue && SyncQueue.outboxCache) ? SyncQueue.outboxCache.length : 0;
@@ -10811,8 +11791,8 @@ const activeDebtSum = appState.piutangAktif.reduce((s, p) => s + (Number(p.total
 return {
 cashSum,
 qrisSum,
-totalRevenue: cashSum + qrisSum,
-todayOrderCount: todayOrders.length,
+totalRevenue,
+todayOrderCount: shiftOrders.length,
 openTabCount: new Set(openTabOrders.map(o => o.location)).size,
 openTabOrders,
 openTabSum,
@@ -11205,7 +12185,8 @@ case 'SWITCH_TO_KDS':
 switchRole('barista');
 break;
 case 'OPEN_POS':
-openModal('modalPos');
+if (typeof openPosModal === 'function') openPosModal();
+else openModal('modalPos');
 break;
 case 'OPEN_DEBT':
 openModal('modalPiutang');
@@ -11328,15 +12309,22 @@ _manualDisconnect: false,
 _reconnectTimer: null,
 _reconnectAttempts: 0,
 getSettings() {
+const savedName = localStorage.getItem('CAPTAIN_PRINTER_STORE_NAME');
 const savedAddr = localStorage.getItem('CAPTAIN_PRINTER_STORE_ADDR');
+const savedContact = localStorage.getItem('CAPTAIN_PRINTER_STORE_CONTACT');
 const savedWifi = localStorage.getItem('CAPTAIN_PRINTER_WIFI');
-if (!savedAddr || savedAddr.includes('Melati') || !savedWifi || savedWifi.includes('teman sejawat')) {
-localStorage.setItem('CAPTAIN_PRINTER_STORE_NAME', this.defaultSettings.storeName);
-localStorage.setItem('CAPTAIN_PRINTER_STORE_ADDR', this.defaultSettings.storeAddress);
-localStorage.setItem('CAPTAIN_PRINTER_STORE_CONTACT', this.defaultSettings.storeContact);
-localStorage.setItem('CAPTAIN_PRINTER_WIFI', this.defaultSettings.wifiInfo);
-localStorage.setItem('CAPTAIN_PRINTER_FOOTER', this.defaultSettings.footerNote);
+const savedFooter = localStorage.getItem('CAPTAIN_PRINTER_FOOTER');
+if (savedAddr === null || savedAddr.includes('Melati') || savedWifi === null || savedWifi.includes('teman sejawat')) {
+if (savedName === null || (savedAddr && savedAddr.includes('Melati'))) localStorage.setItem('CAPTAIN_PRINTER_STORE_NAME', this.defaultSettings.storeName);
+if (savedAddr === null || savedAddr.includes('Melati')) localStorage.setItem('CAPTAIN_PRINTER_STORE_ADDR', this.defaultSettings.storeAddress);
+if (savedContact === null || (savedAddr && savedAddr.includes('Melati'))) localStorage.setItem('CAPTAIN_PRINTER_STORE_CONTACT', this.defaultSettings.storeContact);
+if (savedWifi === null || savedWifi.includes('teman sejawat')) localStorage.setItem('CAPTAIN_PRINTER_WIFI', this.defaultSettings.wifiInfo);
+if (savedFooter === null || (savedFooter && savedFooter.includes('teman sejawat'))) localStorage.setItem('CAPTAIN_PRINTER_FOOTER', this.defaultSettings.footerNote);
 }
+const getStr = (k, def) => {
+const v = localStorage.getItem(k);
+return v !== null ? v : def;
+};
 return {
 paperWidth: localStorage.getItem('CAPTAIN_PRINTER_WIDTH') || this.defaultSettings.paperWidth,
 autoPrintCashier: localStorage.getItem('CAPTAIN_PRINTER_AUTOPRINT_CASHIER') !== 'false',
@@ -11344,21 +12332,21 @@ autoPrintBarista: localStorage.getItem('CAPTAIN_PRINTER_AUTOPRINT_BARISTA') === 
 autoOpenDrawerCash: localStorage.getItem('CAPTAIN_PRINTER_AUTODRAWER') !== 'false',
 showLogo: localStorage.getItem('CAPTAIN_PRINTER_SHOW_LOGO') !== 'false',
 logoBase64: localStorage.getItem('CAPTAIN_PRINTER_LOGO') || '',
-storeName: localStorage.getItem('CAPTAIN_PRINTER_STORE_NAME') || this.defaultSettings.storeName,
-storeAddress: localStorage.getItem('CAPTAIN_PRINTER_STORE_ADDR') || this.defaultSettings.storeAddress,
-storeContact: localStorage.getItem('CAPTAIN_PRINTER_STORE_CONTACT') || this.defaultSettings.storeContact,
+storeName: getStr('CAPTAIN_PRINTER_STORE_NAME', this.defaultSettings.storeName),
+storeAddress: getStr('CAPTAIN_PRINTER_STORE_ADDR', this.defaultSettings.storeAddress),
+storeContact: getStr('CAPTAIN_PRINTER_STORE_CONTACT', this.defaultSettings.storeContact),
 showWifi: localStorage.getItem('CAPTAIN_PRINTER_SHOW_WIFI') !== 'false',
 wifiInfo: (() => {
-let w = localStorage.getItem('CAPTAIN_PRINTER_WIFI');
-if (!w || w.includes('teman sejawat')) {
+const w = localStorage.getItem('CAPTAIN_PRINTER_WIFI');
+if (w === null || w.includes('teman sejawat')) {
 localStorage.setItem('CAPTAIN_PRINTER_WIFI', 'wifi: captaincoffee\npass: temansejawat');
 return 'wifi: captaincoffee\npass: temansejawat';
 }
 return w;
 })(),
 footerNote: (() => {
-let f = localStorage.getItem('CAPTAIN_PRINTER_FOOTER');
-if (!f || f.includes('teman sejawat')) {
+const f = localStorage.getItem('CAPTAIN_PRINTER_FOOTER');
+if (f === null || f.includes('teman sejawat')) {
 localStorage.setItem('CAPTAIN_PRINTER_FOOTER', 'wifi: captaincoffee\npass: temansejawat');
 return 'wifi: captaincoffee\npass: temansejawat';
 }
@@ -11625,6 +12613,9 @@ const btnDisconnect = document.getElementById('btnDisconnectThermal') || documen
 const headerBadge = document.getElementById('btHeaderBadge');
 const headerDot = document.getElementById('btHeaderDot');
 const headerText = document.getElementById('btHeaderText');
+const settingsDot = document.getElementById('printerStatusIndicatorDot');
+const settingsStatus = document.getElementById('printerStatusText');
+const settingsDevice = document.getElementById('printerDeviceNameText');
 if (status === 'connected') {
 if (dot) dot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse';
 if (statusText) {
@@ -11635,6 +12626,12 @@ if (nameEl) {
 nameEl.textContent = `Aktif: ${deviceName}`;
 nameEl.className = 'text-xs text-emerald-600 font-mono font-bold';
 }
+if (settingsDot) settingsDot.className = 'w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse';
+if (settingsStatus) {
+settingsStatus.textContent = 'Terhubung (Direct Bluetooth)';
+settingsStatus.className = 'font-semibold text-xs text-emerald-700';
+}
+if (settingsDevice) settingsDevice.textContent = `Aktif: ${deviceName || 'Printer Thermal'}`;
 if (noticeEl) noticeEl.textContent = 'Mode Direct Web Bluetooth aktif: Struk kasir & checker barista dicetak otomatis tanpa pop-up dialog browser.';
 if (btnConnect) btnConnect.classList.add('hidden');
 if (btnDisconnect) btnDisconnect.classList.remove('hidden');
@@ -11655,6 +12652,12 @@ if (nameEl) {
 nameEl.textContent = 'Sedang menyambungkan...';
 nameEl.className = 'text-xs text-amber-600 font-mono';
 }
+if (settingsDot) settingsDot.className = 'w-2.5 h-2.5 rounded-full bg-amber-400 animate-ping';
+if (settingsStatus) {
+settingsStatus.textContent = 'Menghubungkan...';
+settingsStatus.className = 'font-semibold text-xs text-amber-700';
+}
+if (settingsDevice) settingsDevice.textContent = 'Menyambungkan ke perangkat Bluetooth...';
 if (headerDot) headerDot.className = 'w-2 h-2 rounded-full bg-amber-400 animate-ping';
 if (headerText) headerText.textContent = 'Menyambungkan...';
 if (headerBadge) {
@@ -11670,6 +12673,12 @@ if (nameEl) {
 nameEl.textContent = 'Belum terhubung';
 nameEl.className = 'text-xs text-slate-500 font-mono';
 }
+if (settingsDot) settingsDot.className = 'w-2.5 h-2.5 rounded-full bg-slate-400';
+if (settingsStatus) {
+settingsStatus.textContent = 'Tidak Terhubung (Mode Dialog Browser)';
+settingsStatus.className = 'font-semibold text-xs text-slate-700';
+}
+if (settingsDevice) settingsDevice.textContent = 'Printer bluetooth belum dipasangkan';
 if (noticeEl) noticeEl.textContent = 'Mode fallback aktif: Struk dicetak via jendela pop-up dialog browser. Hubungkan printer bluetooth untuk auto-print langsung tanpa dialog.';
 if (btnConnect) btnConnect.classList.remove('hidden');
 if (btnDisconnect) btnDisconnect.classList.add('hidden');
@@ -11822,7 +12831,7 @@ const text = (str) => {
 const b = enc.encode(str);
 for (let x of b) buffer.push(x);
 };
-const pad = '     ';
+const pad = s.paperWidth === '80' ? '' : '     ';
 const widthChars = s.paperWidth === '80' ? 48 : 36;
 const lineDivider = pad + '-'.repeat(widthChars) + '\n';
 const doubleDivider = pad + '='.repeat(widthChars) + '\n';
@@ -11925,24 +12934,30 @@ if (cur) text(pad + '  ' + cur + '\n');
 }
 });
 text(doubleDivider);
+const fmtLine = (lbl, val) => {
+const sp = ' '.repeat(Math.max(1, widthChars - lbl.length - val.length));
+return pad + lbl + sp + val + '\n';
+};
 if (order.discount && Number(order.discount) > 0) {
 const rawSub = order.subtotal || (Number(order.totalPrice) + Number(order.discount));
-const subStr = formatRupiah(rawSub);
-const subLabel = "Subtotal :";
-const spSub = ' '.repeat(Math.max(1, widthChars - subLabel.length - subStr.length));
-text(pad + subLabel + spSub + subStr + '\n');
-const discStr = '-' + formatRupiah(order.discount);
-const discLabel = "Diskon :";
-const spDisc = ' '.repeat(Math.max(1, widthChars - discLabel.length - discStr.length));
-text(pad + discLabel + spDisc + discStr + '\n');
+text(fmtLine('Subtotal :', formatRupiah(rawSub)));
+const rawDiscNote = String(order.discountNote || 'Diskon').trim();
+const discLabel = (rawDiscNote.length > 20 ? rawDiscNote.slice(0, 20) : rawDiscNote) + ' :';
+text(fmtLine(discLabel, '-' + formatRupiah(order.discount)));
 text(lineDivider);
 }
-const totalStr = formatRupiah(order.totalPrice);
-const totalLabel = "TOTAL :";
-const spTotal = ' '.repeat(Math.max(1, widthChars - totalLabel.length - totalStr.length));
-text(pad + totalLabel + spTotal + totalStr + '\n');
+text(fmtLine('TOTAL :', formatRupiah(order.totalPrice)));
 text(`${pad}Metode Bayar : ${order.paymentMethod || 'Tunai'}\n`);
 text(`${pad}Status Bayar : ${order.paymentStatus === 'LUNAS' ? 'LUNAS' : (order.paymentStatus || 'BELUM BAYAR')}\n`);
+const cashGiven = Number(order.cashGiven) || 0;
+const cashChange = Number(order.cashChange) || 0;
+if (String(order.paymentMethod || '').trim().toLowerCase() === 'tunai' && cashGiven > 0) {
+text(fmtLine('Tunai Diterima :', formatRupiah(cashGiven)));
+text(fmtLine('Kembalian :', formatRupiah(cashChange)));
+}
+if (order.note && String(order.note).trim()) {
+text(`${pad}Cat: ${String(order.note).trim()}\n`);
+}
 text(lineDivider);
 if (s.showWifi && s.wifiInfo) text(centerText(s.wifiInfo));
 if (s.footerNote && s.footerNote !== s.wifiInfo) text(centerText(s.footerNote));
@@ -11961,7 +12976,7 @@ const text = (str) => {
 const b = enc.encode(str);
 for (let x of b) buffer.push(x);
 };
-const pad = '     ';
+const pad = s.paperWidth === '80' ? '' : '     ';
 const widthChars = s.paperWidth === '80' ? 48 : 36;
 const lineDivider = pad + '-'.repeat(widthChars) + '\n';
 const doubleDivider = pad + '='.repeat(widthChars) + '\n';
@@ -12151,10 +13166,14 @@ return;
 console.warn('Cetak direct Bluetooth kasir gagal:', btErr);
 }
 }
-showToast('⚠️ Printer Bluetooth belum terhubung. Menyiapkan struk kasir...', 'amber');
+if (force) {
+showToast('⚠️ Printer Bluetooth belum terhubung. Menyiapkan dialog cetak...', 'amber');
 setTimeout(() => {
 this.printCustomerReceipt(order);
 }, 250);
+} else {
+showToast('ℹ️ Printer Bluetooth belum terhubung. Auto-print dilewati.', 'amber');
+}
 },
 async autoPrintBarista(order, options = {}) {
 if (!order) return;
@@ -12269,6 +13288,104 @@ return true;
 }
 return false;
 },
+async printSettlementDetail(ctx) {
+if (!ctx || !ctx.rec) return;
+const s = this.getSettings();
+const is80 = s.paperWidth === '80';
+const w = is80 ? 48 : 36;
+const pad = is80 ? '' : '     ';
+const div = pad + '-'.repeat(w) + '\n';
+const r = ctx.rec;
+const normPayGroup = (m) => {
+const v = String(m || 'Tunai').trim().toUpperCase();
+if (v === 'TUNAI') return 'Tunai';
+if (v.includes('TRANSFER')) return 'Transfer';
+return 'QRIS';
+};
+const srcLabel = ctx.sourceKind === 'snapshot' ? 'Snapshot' : (ctx.sourceKind === 'active' ? 'Shift Berjalan' : 'Rekonstruksi');
+const shiftSpan = (r.shiftStartStr && r.shiftEndStr) ? `${r.shiftStartStr}-${r.shiftEndStr}` : '-';
+const out = [
+'\n', `${pad}=== DETAIL SETTLEMENT ===\n`,
+`${pad}${r.shiftDateStr || ''}\n`,
+`${pad}Petugas: ${r.staffName || 'Kasir'} (${shiftSpan})\n`,
+`${pad}Sumber : ${srcLabel}\n`,
+div,
+`${pad}ModalAwl: ${formatRupiah(ctx.openingFloat ?? r.openingFloat ?? 0)}\n`,
+`${pad}Omzet   : ${formatRupiah(r.totalRevenue)}\n`,
+`${pad}  Tunai : ${formatRupiah(r.cashSales)}\n`,
+`${pad}  NonTun: ${formatRupiah(r.qrisSales)}\n`,
+`${pad}Kel.Laci: ${formatRupiah(r.cashExpense)}\n`,
+`${pad}Target  : ${formatRupiah(r.targetCash)}\n`,
+`${pad}Fisik   : ${formatRupiah(r.actualCash)}\n`,
+`${pad}Selisih : ${formatRupiah(r.diff)}\n`,
+`${pad}Catatan : ${r.note || '-'}\n`,
+div
+];
+['Tunai', 'QRIS', 'Transfer'].forEach(grp => {
+const items = (ctx.sales || []).filter(it => normPayGroup(it.m) === grp);
+if (!items.length) return;
+const sub = items.reduce((acc, it) => acc + (Number(it.a) || 0), 0);
+out.push(`${pad}[OMZET ${grp.toUpperCase()} (${items.length})]\n`);
+items.forEach(it => {
+const nm = String(it.nm || 'Tamu').slice(0, is80 ? 22 : 12);
+const tag = it.k ? '[CCL]' : '';
+out.push(`${pad}${it.t || '--:--'} ${nm}${tag} ${formatRupiah(it.a)}\n`);
+});
+out.push(`${pad}Sub ${grp}: ${formatRupiah(sub)}\n`);
+});
+const drwExp = (ctx.expenses || []).filter(e => e.drw);
+if (drwExp.length) {
+out.push(div, `${pad}[KELUAR LACI (${drwExp.length})]\n`);
+drwExp.forEach(e => {
+const ds = String(e.desc || e.cat || '-').slice(0, is80 ? 24 : 14);
+out.push(`${pad}${e.t || '--:--'} ${ds} ${formatRupiah(e.a)}\n`);
+});
+out.push(`${pad}Sub Laci: ${formatRupiah(drwExp.reduce((a, e) => a + (Number(e.a) || 0), 0))}\n`);
+}
+const nonDrwExp = (ctx.expenses || []).filter(e => !e.drw);
+if (nonDrwExp.length) {
+out.push(`${pad}[EXP NON-LACI (${nonDrwExp.length})]\n`);
+nonDrwExp.forEach(e => {
+const ds = String(e.desc || e.cat || '-').slice(0, is80 ? 24 : 14);
+out.push(`${pad}${e.t || '--:--'} ${ds} ${formatRupiah(e.a)}\n`);
+});
+}
+if ((ctx.kasbon || []).length) {
+out.push(div, `${pad}[KASBON BARU - INFO (${ctx.kasbon.length})]\n`);
+ctx.kasbon.forEach(k => {
+const nm = String(k.nm || 'Tamu').slice(0, is80 ? 22 : 14);
+out.push(`${pad}${k.t || '--:--'} ${nm} ${formatRupiah(k.a)}\n`);
+});
+}
+if (ctx.mismatch && ctx.mismatch.length) {
+out.push(div, `${pad}! Ket: Data rekonstruksi beda\n${pad}  dgn angka resmi tersimpan.\n`);
+}
+out.push(div, '\n\n\n');
+const txt = out.join('');
+if (!this.bluetoothCharacteristic && !this._manualDisconnect) {
+try { await this.ensureConnected(); } catch (_) {}
+}
+if (this.bluetoothCharacteristic) {
+try {
+const initBytes = is80
+? [0x1B, 0x40, 0x1B, 0x61, 0x00]
+: [0x1B, 0x40, 0x1B, 0x4D, 0x01, 0x1B, 0x61, 0x00];
+await this.sendRawBytesToBluetooth(new Uint8Array([...initBytes, ...new TextEncoder().encode(txt), 0x1D, 0x56, 0x42, 0x00]));
+showToast('Detail settlement tercetak via Bluetooth!', 'emerald');
+return true;
+} catch (_) {
+showToast('Bluetooth gagal, menyiapkan dialog cetak browser...', 'amber');
+}
+}
+const el = document.getElementById('thermalPrintContainer');
+if (el) {
+el.className = is80 ? 'thermal-80mm' : 'thermal-58mm';
+el.innerHTML = `<pre style="margin:0;white-space:pre-wrap">${escapeHtml(txt)}</pre>`;
+window.print();
+return true;
+}
+return false;
+},
 async openCashDrawer(options = {}) {
 const isSilent = options.silent === true;
 if (!this.bluetoothCharacteristic && this.bluetoothDevice && !this._manualDisconnect) {
@@ -12369,7 +13486,7 @@ return `
                 <span>${formatRupiah(order.subtotal || (Number(order.totalPrice) + Number(order.discount)))}</span>
               </div>
               <div style="display: flex; justify-content: space-between; font-size: 0.9em; color: #059669; font-weight: bold;">
-                <span>Diskon Billyard</span>
+                <span>${escapeHtml(order.discountNote || 'Diskon Privilege')}</span>
                 <span>-${formatRupiah(order.discount)}</span>
               </div>
             ` : ''}
@@ -12385,6 +13502,19 @@ return `
               <span>Status Bayar</span>
               <strong>${isLunas ? 'LUNAS' : escapeHtml(order.paymentStatus || 'BELUM BAYAR')}</strong>
             </div>
+            ${(String(order.paymentMethod || '').trim().toLowerCase() === 'tunai' && Number(order.cashGiven) > 0) ? `
+              <div style="display: flex; justify-content: space-between; margin-top: 2px;">
+                <span>Tunai Diterima</span>
+                <strong>${formatRupiah(order.cashGiven)}</strong>
+              </div>
+              <div style="display: flex; justify-content: space-between;">
+                <span>Kembalian</span>
+                <strong>${formatRupiah(Number(order.cashChange) || 0)}</strong>
+              </div>
+            ` : ''}
+            ${(order.note && String(order.note).trim()) ? `
+              <div style="margin-top: 3px; font-size: 0.85em; font-style: italic;">Cat: ${escapeHtml(order.note)}</div>
+            ` : ''}
           </div>
           <div class="thermal-divider"></div>
           <!-- Wi-Fi & Footer -->
@@ -12556,13 +13686,13 @@ this.printBaristaChecker(dummyOrder);
 }
 };
 const VoiceAnnouncerEngine = {
-STORAGE_KEY: 'CAPTAIN_VOICE_ANNOUNCER',
-enabled: true,
+STORAGE_KEY: 'CAPTAIN_VOICE_TTS',
+enabled: false,
 _initialized: false,
 restorePrefUI() {
 try {
 const saved = localStorage.getItem(this.STORAGE_KEY);
-if (saved === '0') this.enabled = false;
+this.enabled = (saved === '1');
 } catch (e) {}
 this.updateUI();
 },
@@ -12595,13 +13725,13 @@ showToast('🔇 AI Voice Announcer dinonaktifkan', 'navy');
 updateUI() {
 const btn = document.getElementById('btnVoiceToggle');
 const icon = document.getElementById('voiceIcon');
-if (!btn || !icon) return;
-if (this.enabled) {
-icon.textContent = '🗣️';
-btn.className = 'p-2 rounded-full bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-200 transition shadow-2xs';
-} else {
-icon.textContent = '🙊';
-btn.className = 'p-2 rounded-full bg-slate-100 hover:bg-slate-200 text-slate-400 transition shadow-2xs';
+const label = document.getElementById('voiceToggleLabel');
+if (icon) icon.textContent = this.enabled ? '🗣️' : '🙊';
+if (label) label.textContent = this.enabled ? 'Aktif (ID)' : 'Mati (Default)';
+if (btn) {
+btn.className = this.enabled
+? 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-300 text-xs font-bold transition shadow-2xs'
+: 'inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-600 border border-slate-300 text-xs font-bold transition shadow-2xs';
 }
 },
 speak(text) {
